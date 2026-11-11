@@ -1,6 +1,7 @@
 from sdn_agent.drivers.ovs_driver import OvsDriver
 from sdn_agent.drivers.runner import Result
 from sdn_agent.drivers.libvirt_driver import build_domain_xml
+from sdn_agent.validator import validate_vm
 
 
 class FakeRunner:
@@ -24,10 +25,12 @@ def test_bridge_commands_are_argv_and_secure():
 
 
 def test_domain_xml_uses_elementtree_fields():
-    xml = build_domain_xml("vm1", 2, 1024, "/var/lib/sdn/vm1.qcow2", "br-int", "02:00:00:00:00:01", "v-vm1")
-    assert "<domain type=\"kvm\">" in xml
-    assert "<virtualport type=\"openvswitch\"" in xml
-    assert "<source bridge=\"br-int\"" in xml
+    xml = build_domain_xml(
+        "vm1", 2, 1024, "/var/lib/sdn/vm1.qcow2", "br-int", "02:00:00:00:00:01", "v-vm1"
+    )
+    assert '<domain type="kvm">' in xml
+    assert '<virtualport type="openvswitch"' in xml
+    assert '<source bridge="br-int"' in xml
 
 
 def test_invalid_switch_name_never_reaches_runner():
@@ -39,3 +42,22 @@ def test_invalid_switch_name_never_reaches_runner():
     else:
         raise AssertionError("unsafe bridge name should be rejected")
     assert runner.calls == []
+
+
+def test_vm_resources_reject_boolean_and_fractional_values():
+    for value in (True, 2.5, "2"):
+        try:
+            validate_vm(
+                {
+                    "name": "vm1",
+                    "vcpu": value,
+                    "memoire_mo": 1024,
+                    "disque_go": 10,
+                    "image": "debian.qcow2",
+                },
+                "/images",
+            )
+        except ValueError as error:
+            assert str(error) == "INVALID_RESOURCES"
+        else:
+            raise AssertionError("resource values must be JSON integers")

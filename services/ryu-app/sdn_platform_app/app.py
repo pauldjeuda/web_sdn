@@ -16,8 +16,19 @@ class SdnPlatformApp(app_manager.RyuApp):
         ofproto = datapath.ofproto
         match = parser.OFPMatch()
         actions = [parser.OFPActionOutput(ofproto.OFPP_NORMAL)]
-        instructions = [parser.OFPInstructionActions(ofproto.OFPIT_APPLY_ACTIONS, actions)]
-        datapath.send_msg(parser.OFPFlowMod(datapath=datapath, cookie=0, table_id=0, priority=0, match=match, instructions=instructions))
+        instructions = [
+            parser.OFPInstructionActions(ofproto.OFPIT_APPLY_ACTIONS, actions)
+        ]
+        datapath.send_msg(
+            parser.OFPFlowMod(
+                datapath=datapath,
+                cookie=0,
+                table_id=0,
+                priority=0,
+                match=match,
+                instructions=instructions,
+            )
+        )
 
     @set_ev_cls(ofp_event.EventOFPStateChange, [MAIN_DISPATCHER])
     def switch_connected(self, _event):

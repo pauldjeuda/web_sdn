@@ -26,5 +26,8 @@
 - `apps/web/test/e2e/isolation.spec.mjs` : un parcours Playwright sur Compose simulé, incluant succès, retour arrière et compensation.
 - `npm run check` : lint, typecheck et Vitest.
 - `npm run e2e` : 1 test Playwright réussi.
+- `services/agent/tests` : 4 tests FakeRunner réussis ; Ruff et `mypy --strict sdn_agent` passent.
+- `services/ryu-app/tests` : 2 tests de messages OpenFlow factices réussis ; Ruff passe.
+- Les suites Python ont été exécutées dans un venv Python 3.14 ; les versions cibles déclarées (agent 3.12, Ryu 3.9–3.10) restent à vérifier.
 
 La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). Les composants agent/Ryu et les opérations sur KVM/OVS sont explicitement non validés en environnement réel.

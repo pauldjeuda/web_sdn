@@ -18,10 +18,11 @@
 - `npm run check` : lint, TypeScript et tests Vitest réussis (5 tests unitaires).
 - `docker compose up --build -d` : services compilés, migrations et seed terminés ; API saine sur `http://localhost:8080/api/v1/health`.
 - `npm run e2e` : 1 scénario Playwright réussi sur la pile Compose simulée.
+- Tests Python : agent 4/4 et Ryu 2/2 avec FakeRunner/faux messages ; Ruff passe et `mypy --strict sdn_agent` passe. L’exécution locale utilise Python 3.14, les versions cibles 3.12 et 3.9–3.10 n’étaient pas installées.
 - Le test E2E a enregistré le nouveau mot de passe du compte de démonstration dans `.env` sous `E2E_ADMIN_PASSWORD`. Ne pas publier cette valeur.
 
 ### Périmètre restant
 
-La plateforme n’atteint pas encore la définition de « terminé » du prompt. Les détails sont dans [`traceability.md`](traceability.md) et [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). En particulier, restent à compléter : la matrice complète des routes et tests de sécurité, les workflows CRUD de topologie et de règles, les autres modèles de politiques, les séries de métriques et alertes, WebSocket, la réconciliation, les contrats OpenAPI/contrat, les tests de performance et de couverture, ainsi que les tests unitaires de l’agent et de l’application Ryu.
+La plateforme n’atteint pas encore la définition de « terminé » du prompt. Les détails sont dans [`traceability.md`](traceability.md) et [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). En particulier, restent à compléter : la matrice complète des routes et tests de sécurité, les workflows CRUD de topologie et de règles, les autres modèles de politiques, les séries de métriques et alertes, WebSocket, la réconciliation, les contrats OpenAPI/contrat, ainsi que les tests de performance et de couverture.
 
 Les composants libvirt/OVS/Ryu n’ont pas été validés sur un hôte réel. Ne pas basculer `INFRA_MODE=real` avant les vérifications du runbook.

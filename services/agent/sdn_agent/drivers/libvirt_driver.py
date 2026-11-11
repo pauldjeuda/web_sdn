@@ -5,7 +5,9 @@ from .runner import Runner
 from ..validator import validate_name
 
 
-def build_domain_xml(name: str, vcpu: int, memory_mo: int, disk_path: str, bridge: str, mac: str, port: str) -> str:
+def build_domain_xml(
+    name: str, vcpu: int, memory_mo: int, disk_path: str, bridge: str, mac: str, port: str
+) -> str:
     validate_name(name)
     validate_name(bridge, maximum=15)
     validate_name(port)
@@ -32,11 +34,15 @@ class LibvirtDriver:
         self.runner = runner
 
     def create_disk(self, base: str, target: str, size_gb: int) -> None:
-        result = self.runner.run(["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", base, target, f"{size_gb}G"])
+        result = self.runner.run(
+            ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", base, target, f"{size_gb}G"]
+        )
         if result.returncode != 0:
             raise RuntimeError("DRIVER_FAILED")
 
-    def define_vm(self, name: str, vcpu: int, memory_mo: int, disk_path: str, bridge: str, mac: str, port: str) -> str:
+    def define_vm(
+        self, name: str, vcpu: int, memory_mo: int, disk_path: str, bridge: str, mac: str, port: str
+    ) -> str:
         xml = build_domain_xml(name, vcpu, memory_mo, disk_path, bridge, mac, port)
         with NamedTemporaryFile(mode="w", suffix=".xml", encoding="utf-8", delete=False) as handle:
             handle.write(xml)
@@ -87,13 +93,26 @@ class LibvirtDriver:
             interfaces = self.runner.run(["virsh", "domiflist", name])
             if state.returncode or info.returncode or interfaces.returncode:
                 raise RuntimeError("DRIVER_FAILED")
-            details = {line.split(":", 1)[0].strip(): line.split(":", 1)[1].strip() for line in info.stdout.splitlines() if ":" in line}
-            rows = [line.split() for line in interfaces.stdout.splitlines() if line.strip().startswith(("vnet", "tap"))]
+            details = {
+                line.split(":", 1)[0].strip(): line.split(":", 1)[1].strip()
+                for line in info.stdout.splitlines()
+                if ":" in line
+            }
+            rows = [
+                line.split()
+                for line in interfaces.stdout.splitlines()
+                if line.strip().startswith(("vnet", "tap"))
+            ]
             row = rows[0] if rows else []
-            vms.append({
-                "name": name, "state": "running" if state.stdout.strip().lower() == "running" else "shutoff",
-                "mac": row[4] if len(row) > 4 else "", "bridge": row[1] if len(row) > 1 else None,
-                "port": row[0] if row else None, "vcpu": int(details.get("CPU(s)", "1")),
-                "memoire_mo": int(details.get("Max memory", "512 KiB").split()[0]) // 1024,
-            })
+            vms.append(
+                {
+                    "name": name,
+                    "state": "running" if state.stdout.strip().lower() == "running" else "shutoff",
+                    "mac": row[4] if len(row) > 4 else "",
+                    "bridge": row[1] if len(row) > 1 else None,
+                    "port": row[0] if row else None,
+                    "vcpu": int(details.get("CPU(s)", "1")),
+                    "memoire_mo": int(details.get("Max memory", "512 KiB").split()[0]) // 1024,
+                }
+            )
         return vms

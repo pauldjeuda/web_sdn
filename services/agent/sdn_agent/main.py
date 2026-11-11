@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from importlib.util import find_spec
 import secrets
 import shutil
+from typing import AsyncIterator
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,7 +22,11 @@ libvirt_driver = LibvirtDriver(runner)
 
 
 def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> None:
-    if not settings.token or credentials is None or not secrets.compare_digest(credentials.credentials, settings.token):
+    if (
+        not settings.token
+        or credentials is None
+        or not secrets.compare_digest(credentials.credentials, settings.token)
+    ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="UNAUTHORIZED")
 
 
@@ -50,7 +55,7 @@ class LinkSpec(BaseModel):
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if settings.mode not in {"simulated", "real"}:
         raise RuntimeError("AGENT_MODE must be simulated or real")
     yield
@@ -63,17 +68,33 @@ app = FastAPI(title="SDN Infrastructure Agent", version="0.1.0", lifespan=lifesp
 def health() -> dict[str, object]:
     libvirt_available = settings.mode == "real" and find_spec("libvirt") is not None
     ovs_available = settings.mode == "real" and shutil.which("ovs-vsctl") is not None
-    return {"status": "ok" if settings.mode == "simulated" or (libvirt_available and ovs_available) else "degraded", "version": "0.1.0", "mode": settings.mode, "libvirt": libvirt_available, "ovs": ovs_available}
+    return {
+        "status": "ok"
+        if settings.mode == "simulated" or (libvirt_available and ovs_available)
+        else "degraded",
+        "version": "0.1.0",
+        "mode": settings.mode,
+        "libvirt": libvirt_available,
+        "ovs": ovs_available,
+    }
 
 
 @app.get("/inspect", dependencies=[Depends(authorize)])
 def inspect() -> dict[str, object]:
     if settings.mode == "real":
         try:
-            return {"bridges": ovs.inspect_bridges(), "vms": libvirt_driver.inspect_vms(), "collected_at": datetime.now(timezone.utc).isoformat()}
+            return {
+                "bridges": ovs.inspect_bridges(),
+                "vms": libvirt_driver.inspect_vms(),
+                "collected_at": datetime.now(timezone.utc).isoformat(),
+            }
         except RuntimeError as error:
             raise HTTPException(status_code=500, detail="DRIVER_FAILED") from error
-    return {"bridges": list(bridges.values()), "vms": list(vms.values()), "collected_at": datetime.now(timezone.utc).isoformat()}
+    return {
+        "bridges": list(bridges.values()),
+        "vms": list(vms.values()),
+        "collected_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 @app.put("/bridges/{name}", dependencies=[Depends(authorize)])
@@ -87,7 +108,14 @@ def put_bridge(name: str, spec: BridgeSpec) -> dict[str, str]:
             ovs.put_bridge(name, spec.controller_target)
         except RuntimeError as error:
             raise HTTPException(status_code=500, detail="DRIVER_FAILED") from error
-    bridges[name] = {"name": name, "dpid": "0000000000000000", "controller": spec.controller_target, "fail_mode": spec.fail_mode, "protocols": [spec.protocols], "ports": []}
+    bridges[name] = {
+        "name": name,
+        "dpid": "0000000000000000",
+        "controller": spec.controller_target,
+        "fail_mode": spec.fail_mode,
+        "protocols": [spec.protocols],
+        "ports": [],
+    }
     return {"status": "ok"}
 
 
@@ -114,10 +142,26 @@ def put_vm(name: str, spec: VmSpec, _auth: None = Depends(authorize)) -> dict[st
     if settings.mode == "real":
         try:
             libvirt_driver.create_disk(str(validated["image"]), disk, spec.disque_go)
-            libvirt_driver.define_vm(name, spec.vcpu, spec.memoire_mo, disk, spec.bridge, spec.mac.lower(), spec.port_name)
+            libvirt_driver.define_vm(
+                name,
+                spec.vcpu,
+                spec.memoire_mo,
+                disk,
+                spec.bridge,
+                spec.mac.lower(),
+                spec.port_name,
+            )
         except RuntimeError as error:
             raise HTTPException(status_code=500, detail="DRIVER_FAILED") from error
-    vms[name] = {"name": name, "state": "defined", "mac": spec.mac.lower(), "bridge": spec.bridge, "port": spec.port_name, "vcpu": spec.vcpu, "memoire_mo": spec.memoire_mo}
+    vms[name] = {
+        "name": name,
+        "state": "defined",
+        "mac": spec.mac.lower(),
+        "bridge": spec.bridge,
+        "port": spec.port_name,
+        "vcpu": spec.vcpu,
+        "memoire_mo": spec.memoire_mo,
+    }
     return {"status": "accepted"}
 
 

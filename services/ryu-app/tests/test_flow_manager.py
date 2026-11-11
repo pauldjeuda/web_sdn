@@ -26,12 +26,26 @@ class FakeDatapath:
 
 
 def test_build_flow_mod_preserves_cookie_match_and_output():
-    message = build_flow_mod(FakeDatapath(), "0x53444e0000000001", 0, 301, {"eth_type": 2048}, [{"type": "output", "port": "NORMAL"}])
+    message = build_flow_mod(
+        FakeDatapath(),
+        "0x53444e0000000001",
+        0,
+        301,
+        {"eth_type": 2048},
+        [{"type": "output", "port": "NORMAL"}],
+    )
     assert message["cookie"] == 0x53444E0000000001
     assert message["match"] == {"match": {"eth_type": 2048}}
     assert message["instructions"][0]["actions"][0]["output"] == FakeOfproto.OFPP_NORMAL
 
 
 def test_drop_rule_has_no_actions_instruction():
-    message = build_flow_mod(FakeDatapath(), "0x53444e0000000002", 0, 600, {"eth_src": "02:00:00:00:00:01"}, [{"type": "drop"}])
+    message = build_flow_mod(
+        FakeDatapath(),
+        "0x53444e0000000002",
+        0,
+        600,
+        {"eth_src": "02:00:00:00:00:01"},
+        [{"type": "drop"}],
+    )
     assert message["instructions"] == []

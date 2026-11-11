@@ -29,8 +29,36 @@ class OvsDriver:
         validate_name(bridge_b, maximum=15)
         left = f"p-{bridge_a}-{bridge_b}"[:15]
         right = f"p-{bridge_b}-{bridge_a}"[:15]
-        self._run(["ovs-vsctl", "--may-exist", "add-port", bridge_a, left, "--", "set", "interface", left, "type=patch", f"options:peer={right}"])
-        self._run(["ovs-vsctl", "--may-exist", "add-port", bridge_b, right, "--", "set", "interface", right, "type=patch", f"options:peer={left}"])
+        self._run(
+            [
+                "ovs-vsctl",
+                "--may-exist",
+                "add-port",
+                bridge_a,
+                left,
+                "--",
+                "set",
+                "interface",
+                left,
+                "type=patch",
+                f"options:peer={right}",
+            ]
+        )
+        self._run(
+            [
+                "ovs-vsctl",
+                "--may-exist",
+                "add-port",
+                bridge_b,
+                right,
+                "--",
+                "set",
+                "interface",
+                right,
+                "type=patch",
+                f"options:peer={left}",
+            ]
+        )
 
     def delete_patch(self, bridge_a: str, bridge_b: str) -> None:
         validate_name(bridge_a, maximum=15)
@@ -57,13 +85,24 @@ class OvsDriver:
                 port_type = self._value("get", "interface", port_name, "type") or "system"
                 peer = self._value("get", "interface", port_name, "options:peer").strip('[]"')
                 ofport = self._value("get", "interface", port_name, "ofport")
-                ports.append({"name": port_name, "ofport": int(ofport), "type": port_type, **({"peer": peer} if peer else {})})
-            result.append({
-                "name": name,
-                "dpid": self._value("get", "bridge", name, "datapath_id").strip('[]"'),
-                "controller": self._value("get-controller", name).strip('[]"') or None,
-                "fail_mode": self._value("get", "bridge", name, "fail_mode").strip('[]"'),
-                "protocols": self._value("get", "bridge", name, "protocols").strip('[]"').split(", "),
-                "ports": ports,
-            })
+                ports.append(
+                    {
+                        "name": port_name,
+                        "ofport": int(ofport),
+                        "type": port_type,
+                        **({"peer": peer} if peer else {}),
+                    }
+                )
+            result.append(
+                {
+                    "name": name,
+                    "dpid": self._value("get", "bridge", name, "datapath_id").strip('[]"'),
+                    "controller": self._value("get-controller", name).strip('[]"') or None,
+                    "fail_mode": self._value("get", "bridge", name, "fail_mode").strip('[]"'),
+                    "protocols": self._value("get", "bridge", name, "protocols")
+                    .strip('[]"')
+                    .split(", "),
+                    "ports": ports,
+                }
+            )
         return result
