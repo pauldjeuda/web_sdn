@@ -6,7 +6,9 @@ import { appendAudit } from './audit.js';
 import { config } from './config.js';
 import { sequelize } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
-import { queueConnection, type OperationJob } from './jobs.js';
+import { operationsQueue, queueConnection, type OperationJob } from './jobs.js';
+import { closeEventPublisher, publishSdnEvent } from './events.js';
+import { readReport, runReconciliation, type DriftItem } from './reconciliation.js';
 
 type OperationRow = {
   id: string; type: string; cible_type: string; cible_id: string; parametres: Record<string, unknown> | string;
@@ -17,6 +19,7 @@ type MachineRow = { id: string; hote_id: string; switch_id: string | null; nom: 
 type FlowRow = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: Record<string, unknown> | string; actions: Array<Record<string, unknown>> | string; etat: string; statut_sync: string };
 type SimInspect = { vms: Array<{ id: string; name: string; state: string; bridge: string | null; mac: string; vcpu: number; memoire_mo: number }> };
 const lockStore = await import('ioredis').then(({ Redis }) => new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 }));
+const activeOperationStatuses = ['en_attente', 'validation', 'application', 'verification', 'retour_arriere'];
 
 function jsonObject<T>(value: T | string | null): T | null {
   if (value === null) return null;
@@ -45,6 +48,8 @@ async function saveOperation(item: OperationRow, status: string, step?: Record<s
     { replacements: { id: item.id, status, steps: JSON.stringify(steps), error: error ? JSON.stringify({ detail: error }) : null, terminal } },
   );
   await appendAudit({ authorId: item.auteur_id, authorEmail: item.auteur_email ?? 'systeme@sdn.local', action: 'operation.statut_change', targetType: item.cible_type, targetId: item.cible_id, operationId: item.id, before: { statut: item.statut }, after: { statut: status, ...(step ? { etape: step } : {}) }, result: status === 'echec' ? 'echec' : 'succes' });
+  await publishSdnEvent({ type: 'operation.updated', minimum_role: 'operateur', data: { id: item.id, type: item.type, statut: status, cible: { type: item.cible_type, id: item.cible_id }, ...(step ? { etape: step } : {}), ...(error ? { erreur: error } : {}) } });
+  if (status === 'appliquee') await publishSdnEvent({ type: 'topology.changed', minimum_role: 'observateur', data: { version: Date.now(), changes: [{ type: item.cible_type, id: item.cible_id, op: item.type }] } });
   item.statut = status;
   item.etapes = steps;
 }
@@ -149,6 +154,50 @@ async function processRollback(item: OperationRow, params: Record<string, unknow
   throw new Error('OPERATION_NOT_ROLLBACKABLE');
 }
 
+async function repairDrift(item: DriftItem): Promise<void> {
+  if (!item.corrigeable) return;
+  if (item.type === 'machine') {
+    const machine = await machineById(item.id);
+    const observed = (await inspect()).vms.find((vm) => vm.id === machine.id || vm.name === machine.nom);
+    await putMachine(machine);
+    const target = machine.etat === 'demarree' ? 'running' : 'shutoff';
+    if (!observed || observed.state !== target) {
+      await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}/${target === 'running' ? 'start' : 'stop'}`, { method: 'POST', body: '{}' });
+      await waitForVm(machine.id, target);
+    }
+    await sequelize.query("UPDATE machines SET statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: machine.id } });
+    return;
+  }
+  if (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE') {
+    const [flow] = await rows<FlowRow>('SELECT * FROM regles_flux WHERE id=:id AND etat=\'applique\' LIMIT 1', { id: item.id });
+    if (!flow) throw new Error(`FLOW_NOT_FOUND:${item.id}`);
+    await applyFlow(flow);
+    return;
+  }
+  if (item.type === 'flow' && item.kind === 'SUPPLEMENTAIRE') {
+    const switches = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE supprime_le IS NULL', {});
+    for (const sw of switches) {
+      const flows = await controllerClient.request<Array<{ cookie: string }>>(`/switches/${encodeURIComponent(sw.dpid)}/flows`).catch(() => []);
+      if (flows.some((flow) => flow.cookie.toLowerCase() === item.id.toLowerCase())) {
+        await controllerClient.request(`/switches/${encodeURIComponent(sw.dpid)}/flows/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+        return;
+      }
+    }
+  }
+}
+
+async function processReconciliation(params: Record<string, unknown>): Promise<void> {
+  if (typeof params.report_id !== 'string') throw new Error('RECONCILIATION_REPORT_REQUIRED');
+  const report = await readReport(params.report_id);
+  if (!report) throw new Error('RECONCILIATION_REPORT_EXPIRED');
+  const onlyFlows = params.only_flows === true;
+  const actionable = report.ecarts.filter((item) => item.corrigeable && item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')));
+  for (const drift of actionable) await repairDrift(drift);
+  const after = await runReconciliation();
+  const remaining = onlyFlows ? after.ecarts.filter((item) => item.type === 'flow' && item.kind !== 'NON_GERE' && item.kind !== 'SUPPLEMENTAIRE').length : after.total;
+  if (remaining) throw new Error(`RECONCILIATION_INCOMPLETE:${remaining}`);
+}
+
 async function runOperation(job: Job<OperationJob>): Promise<void> {
   const item = await operation(job.data.operationId);
   const params = jsonObject(item.parametres) ?? {};
@@ -191,6 +240,9 @@ async function runOperation(job: Job<OperationJob>): Promise<void> {
     } else if (item.type === 'annuler') {
       await saveOperation(item, 'application', { nom: 'application', statut: 'en_cours' });
       await processRollback(item, params);
+    } else if (item.type === 'reconcilier') {
+      await saveOperation(item, 'application', { nom: 'correction', statut: 'en_cours' });
+      await processReconciliation(params);
     } else {
       throw new Error(`UNSUPPORTED_OPERATION:${item.type}`);
     }
@@ -208,6 +260,65 @@ const worker = new Worker<OperationJob>('sdn-operations', runOperation, { connec
 worker.on('ready', () => process.stdout.write('Worker SDN prêt ; file des opérations active.\n'));
 worker.on('failed', (job, error) => process.stderr.write(`operation=${job?.data.operationId ?? 'unknown'} worker_error=${error.name}\n`));
 
-async function shutdown(): Promise<void> { await worker.close(); await lockStore.quit(); await sequelize.close(); }
+let reconciliationBusy = false;
+async function enqueueSystemReconciliation(reportId: string, hostId: string, params: Record<string, unknown>): Promise<void> {
+  const [author] = await rows<{ id: string; email: string }>("SELECT id,email FROM utilisateurs WHERE role='administrateur' AND etat='actif' ORDER BY cree_le LIMIT 1", {});
+  if (!author) return;
+  const target = await rows<{ id: string }>("SELECT id FROM operations WHERE cible_type='hotes' AND cible_id=:host AND statut IN (:statuses) AND type='reconcilier' LIMIT 1", { host: hostId, statuses: activeOperationStatuses });
+  if (target.length) return;
+  const idempotencyKey = `system-reconcile:${reportId}:${params.only_flows === true ? 'flows' : 'all'}`;
+  const duplicate = await rows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: author.id, key: idempotencyKey });
+  if (duplicate.length) return;
+  const id = randomUUID();
+  const jobParams = { ...params, report_id: reportId };
+  await sequelize.query(
+    `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,operation_parente_id,cle_idempotence,debut)
+     VALUES (:id,'reconcilier','hotes',:host,:params,NULL,JSON_ARRAY(),'en_attente',NULL,:author,NULL,:key,NOW(3))`,
+    { replacements: { id, host: hostId, params: JSON.stringify(jobParams), author: author.id, key: idempotencyKey } },
+  );
+  await appendAudit({ authorId: author.id, authorEmail: author.email, action: 'operation.created', targetType: 'hotes', targetId: hostId, operationId: id, after: { type: 'reconcilier', statut: 'en_attente', systeme: true } });
+  await publishSdnEvent({ type: 'operation.updated', minimum_role: 'operateur', data: { id, type: 'reconcilier', statut: 'en_attente', cible: { type: 'hotes', id: hostId } } });
+  try { await operationsQueue.add('execute', { operationId: id }, { jobId: id, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 }); }
+  catch (error) {
+    await sequelize.query("UPDATE operations SET statut='echec', erreur=:error, fin=NOW(3) WHERE id=:id", { replacements: { id, error: JSON.stringify({ detail: error instanceof Error ? error.message : 'File indisponible.' }) } });
+    throw error;
+  }
+}
+
+async function reconcileOnSchedule(): Promise<void> {
+  if (reconciliationBusy) return;
+  reconciliationBusy = true;
+  try {
+    const report = await runReconciliation();
+    const drifts = report.ecarts.filter((item) => item.kind !== 'NON_GERE');
+    if (config.AUTO_CORRECT_DRIFT === 'true' && drifts.length > 0 && drifts.every((item) => item.corrigeable)) {
+      await enqueueSystemReconciliation(report.id, report.host_id, {});
+    }
+  } catch (error) { process.stderr.write(`reconciliation_error=${error instanceof Error ? error.message : 'unknown'}\n`); }
+  finally { reconciliationBusy = false; }
+}
+
+async function watchControllerRestart(): Promise<void> {
+  try {
+    const health = await controllerClient.request<{ started_at?: string }>('/health');
+    if (!health.started_at) return;
+    const key = 'sdn:controller:started-at:v1';
+    const previous = await lockStore.get(key);
+    if (!previous) { await lockStore.set(key, health.started_at); return; }
+    if (previous === health.started_at) return;
+    await lockStore.set(key, health.started_at);
+    const report = await runReconciliation();
+    const missingFlows = report.ecarts.filter((item) => item.type === 'flow' && ['MANQUANT', 'DIVERGENT'].includes(item.kind));
+    if (config.AUTO_RESYNC_ON_RECONNECT === 'true' && missingFlows.length) await enqueueSystemReconciliation(report.id, report.host_id, { only_flows: true, cause: 'controller_restarted' });
+  } catch { /* Temporary controller outages are handled by the next health poll. */ }
+}
+const reconcileTimer = setInterval(() => { void reconcileOnSchedule(); }, config.RECONCILE_INTERVAL_SEC * 1000);
+reconcileTimer.unref();
+const controllerWatchTimer = setInterval(() => { void watchControllerRestart(); }, 5_000);
+controllerWatchTimer.unref();
+void reconcileOnSchedule();
+void watchControllerRestart();
+
+async function shutdown(): Promise<void> { clearInterval(reconcileTimer); clearInterval(controllerWatchTimer); await worker.close(); await operationsQueue.close(); await lockStore.quit(); await closeEventPublisher(); await sequelize.close(); }
 process.once('SIGTERM', () => { void shutdown(); });
 process.once('SIGINT', () => { void shutdown(); });

@@ -19,7 +19,7 @@ function saveCurrentPassword(password) {
   writeFileSync(envPath, updated);
 }
 
-test('ajoute vm7, isole sa connectivité, annule et vérifie l’audit', async ({ page }) => {
+test('supervise le réseau, crée une machine, applique une politique et vérifie l’audit', async ({ page }) => {
   const email = process.env.E2E_ADMIN_EMAIL ?? 'admin@sdn.local';
   const initialPassword = process.env.E2E_ADMIN_PASSWORD ?? process.env.ADMIN_INITIAL_PASSWORD;
   expect(initialPassword, 'ADMIN_INITIAL_PASSWORD doit exister dans .env').toBeTruthy();
@@ -47,20 +47,53 @@ test('ajoute vm7, isole sa connectivité, annule et vérifie l’audit', async (
   }
   await expect(dashboardHeading).toBeVisible();
 
+  const metrics = await requestJson(await page.request.get('/api/v1/metrics/history?minutes=60'));
+  expect(metrics.retention_minutes).toBe(60);
+  expect(Array.isArray(metrics.items)).toBe(true);
+  const alertsBefore = await requestJson(await page.request.get('/api/v1/alerts'));
+  expect(Array.isArray(alertsBefore.items)).toBe(true);
+  await page.locator('nav').getByRole('button', { name: /Supervision/ }).click();
+  await expect(page.getByText('Temps réel actif')).toBeVisible({ timeout: 10_000 });
+  let disconnectFault;
+  try {
+    const csrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
+    disconnectFault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
+      headers: { 'x-csrf-token': csrf.csrfToken },
+      data: { kind: 'switch_disconnect', params: { switch: 's1' } },
+    }));
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/alerts'));
+      return current.items.some((alert) => alert.code === 'SWITCH_DISCONNECTED');
+    }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(true);
+    await expect(page.getByText('Switch déconnecté')).toBeVisible({ timeout: 10_000 });
+  } finally {
+    if (disconnectFault) {
+      const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
+      const removeFault = await page.request.delete(`/api/v1/simulator/faults/${disconnectFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+      expect(removeFault.status()).toBe(204);
+    }
+  }
+  await expect.poll(async () => {
+    const current = await requestJson(await page.request.get('/api/v1/alerts'));
+    return current.items.some((alert) => alert.code === 'SWITCH_DISCONNECTED');
+  }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(false);
+
   const topology = await requestJson(await page.request.get('/api/v1/topology'));
   expect(topology.switches).toHaveLength(3);
-  expect(topology.machines).toHaveLength(6);
-  expect(topology.machines.some((machine) => machine.nom === 'vm7')).toBe(false);
+  expect(topology.machines.length).toBeGreaterThanOrEqual(6);
+  let machineIndex = 7;
+  while (topology.machines.some((machine) => machine.nom === `vm${machineIndex}`)) machineIndex += 1;
+  const createdVmName = `vm${machineIndex}`;
 
   await page.getByRole('button', { name: /Machines/ }).click();
-  await page.getByLabel('Nom', { exact: true }).fill('vm7');
+  await page.getByLabel('Nom', { exact: true }).fill(createdVmName);
   await page.locator('#machine-creation select').selectOption(topology.switches[0].id);
   await page.getByRole('button', { name: 'Créer la machine' }).click();
 
   let created;
   await expect.poll(async () => {
     const current = await requestJson(await page.request.get('/api/v1/topology'));
-    created = current.machines.find((machine) => machine.nom === 'vm7');
+    created = current.machines.find((machine) => machine.nom === createdVmName);
     return created?.statut_sync;
   }, { timeout: 25_000, intervals: [250, 500, 1000] }).toBe('applique');
   expect(created?.etat).toBe('demarree');
@@ -84,6 +117,28 @@ test('ajoute vm7, isole sa connectivité, annule et vérifie l’audit', async (
   }, { timeout: 30_000, intervals: [250, 500, 1000] }).toBe('appliquee');
   const isolated = await requestJson(await page.request.get(`/api/v1/connectivity/probe?src=${created.id}&dst=vm3`));
   expect(isolated.allowed).toBe(false);
+
+  const beforeRestartOperations = await requestJson(await page.request.get('/api/v1/operations'));
+  const beforeRestartIds = new Set(beforeRestartOperations.items.map((item) => item.id));
+  const restartCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
+  const restartFault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
+    headers: { 'x-csrf-token': restartCsrf.csrfToken },
+    data: { kind: 'controller_restart', params: { keep_flows: false } },
+  }));
+  try {
+    let resyncOperation;
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/operations'));
+      resyncOperation = current.items.find((item) => item.type === 'reconcilier' && item.parametres?.cause === 'controller_restarted' && !beforeRestartIds.has(item.id));
+      return resyncOperation?.statut;
+    }, { timeout: 45_000, intervals: [500, 1000, 2000] }).toBe('appliquee');
+    const afterResync = await requestJson(await page.request.get(`/api/v1/connectivity/probe?src=${created.id}&dst=vm3`));
+    expect(afterResync.allowed).toBe(false);
+  } finally {
+    const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
+    const removeRestart = await page.request.delete(`/api/v1/simulator/faults/${restartFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+    expect(removeRestart.status()).toBe(204);
+  }
 
   await page.getByRole('button', { name: /Opérations/ }).click();
   await page.getByRole('row').filter({ hasText: appliedPolicy.id.slice(0, 8) }).getByRole('button', { name: 'Annuler' }).click();
@@ -120,6 +175,50 @@ test('ajoute vm7, isole sa connectivité, annule et vérifie l’audit', async (
     const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
     const removeFault = await page.request.delete(`/api/v1/simulator/faults/${fault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
     expect(removeFault.status()).toBe(204);
+  }
+
+  const crashCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
+  const crashFault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
+    headers: { 'x-csrf-token': crashCsrf.csrfToken },
+    data: { kind: 'vm_crash', params: { vm: createdVmName } },
+  }));
+  try {
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/alerts'));
+      return current.items.some((alert) => alert.code === 'VM_CRASHED' && alert.cible_id === created.id);
+    }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(true);
+    const previousOperations = await requestJson(await page.request.get('/api/v1/operations'));
+    const previousOperationIds = new Set(previousOperations.items.map((operation) => operation.id));
+    await page.locator('nav').getByRole('button', { name: /Supervision/ }).click();
+    await page.getByRole('button', { name: 'Comparer maintenant' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Comparaison terminée' })).toBeVisible({ timeout: 15_000 });
+    const report = await requestJson(await page.request.get('/api/v1/reconciliation'));
+    expect(report.rapport.total).toBeGreaterThan(0);
+    expect(report.rapport.ecarts.some((item) => item.type === 'machine' && item.cible_id === created.id)).toBe(true);
+    await page.getByRole('button', { name: 'Corriger les écarts' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Correction mise en file' })).toBeVisible();
+    let reconciliationOperation;
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/operations'));
+      reconciliationOperation = current.items.find((item) => item.type === 'reconcilier' && !previousOperationIds.has(item.id));
+      return reconciliationOperation?.statut;
+    }, { timeout: 45_000, intervals: [500, 1000, 2000] }).toBe('appliquee');
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/reconciliation'));
+      return current.rapport?.total;
+    }, { timeout: 15_000, intervals: [500, 1000] }).toBe(0);
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/alerts'));
+      return current.items.some((alert) => alert.code === 'DRIFT_DETECTED');
+    }, { timeout: 10_000, intervals: [500, 1000] }).toBe(false);
+    await expect.poll(async () => {
+      const current = await requestJson(await page.request.get('/api/v1/alerts'));
+      return current.items.some((alert) => alert.code === 'VM_CRASHED' && alert.cible_id === created.id);
+    }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(false);
+  } finally {
+    const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
+    const removeCrash = await page.request.delete(`/api/v1/simulator/faults/${crashFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+    expect(removeCrash.status()).toBe(204);
   }
 
   await page.getByRole('button', { name: /Journal d’audit/ }).click();

@@ -94,7 +94,26 @@ app.delete('/infra/vms/:name/attachment', (req, res) => { const vm = state.vms.g
 
 app.post('/sim/traffic', (req, res) => { const body = req.body as { src: string; dst: string; mbps: number }; state.traffic.push(body); res.status(201).json({ status: 'ok' }); });
 app.post('/sim/faults', (req, res) => { const { kind, params } = req.body as { kind: string; params?: Record<string, unknown> }; if (!kind) return res.status(422).json({ error: 'kind requis' }); const fault = addFault(state, kind, params ?? {}); res.status(201).json(fault); });
-app.delete('/sim/faults/:id', (req, res) => { const item = state.faults.find((fault) => fault.id === req.params.id); state.faults = state.faults.filter((fault) => fault.id !== req.params.id); if (item?.kind === 'latency') state.latencyMs = Number(process.env.SIM_LATENCY_MS ?? 100); if (item?.kind === 'partition') state.faults = state.faults.filter((fault) => fault.kind !== 'partition'); res.status(204).end(); });
+app.delete('/sim/faults/:id', (req, res) => {
+  const item = state.faults.find((fault) => fault.id === req.params.id);
+  state.faults = state.faults.filter((fault) => fault.id !== req.params.id);
+  if (item?.kind === 'latency') state.latencyMs = Number(process.env.SIM_LATENCY_MS ?? 100);
+  if (item?.kind === 'partition') state.faults = state.faults.filter((fault) => fault.kind !== 'partition');
+  if (item?.kind === 'switch_disconnect') {
+    const switchName = String(item.params.switch ?? item.params.name ?? '');
+    if (!state.faults.some((fault) => fault.kind === 'switch_disconnect' && String(fault.params.switch ?? fault.params.name ?? '') === switchName)) {
+      const bridge = state.bridges.get(switchName);
+      if (bridge) { bridge.connected = true; bridge.connected_at = new Date().toISOString(); }
+    }
+  }
+  if (item?.kind === 'link_down') {
+    const portName = String(item.params.link ?? item.params.name ?? '');
+    if (!state.faults.some((fault) => fault.kind === 'link_down' && String(fault.params.link ?? fault.params.name ?? '') === portName)) {
+      for (const bridge of state.bridges.values()) for (const port of bridge.ports) if (port.name === portName || port.peer === portName) port.state = 'up';
+    }
+  }
+  res.status(204).end();
+});
 app.post('/sim/reset', (_req, res) => { const replacement = createState(); Object.assign(state, replacement); res.json({ status: 'ok' }); });
 app.get('/sim/probe', (req, res) => {
   const machines = [...state.vms.values()].map((vm) => ({ id: vm.id, mac: vm.mac, switch_id: state.bridges.get(vm.bridge ?? '')?.id ?? '', etat: vm.state === 'running' ? 'demarree' as const : 'arretee' as const }));

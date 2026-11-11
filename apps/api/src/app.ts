@@ -14,6 +14,9 @@ import { config } from './config.js';
 import { sequelize, User } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
 import { operationsQueue } from './jobs.js';
+import { publishSdnEvent } from './events.js';
+import { readActiveAlerts, readMetricHistory } from './monitoring.js';
+import { readLastReport, runReconciliation } from './reconciliation.js';
 
 type SessionClaims = jwt.JwtPayload & { role: Role; tv: number; sub: string; iat: number };
 declare global { namespace Express { interface Request { user?: User; requestId: string } } }
@@ -106,6 +109,7 @@ async function queueOperation(input: { id?: string; type: string; targetType: st
 }
 async function publishOperation(id: string, input: { type: string; targetType: string; targetId: string; user: User }): Promise<void> {
   await appendAudit({ authorId: input.user.id, authorEmail: input.user.email, action: 'operation.created', targetType: input.targetType, targetId: input.targetId, operationId: id, after: { type: input.type, statut: 'en_attente' } });
+  await publishSdnEvent({ type: 'operation.updated', minimum_role: 'operateur', data: { id, type: input.type, statut: 'en_attente', cible: { type: input.targetType, id: input.targetId } } });
   try { await operationsQueue.add('execute', { operationId: id }, { jobId: id, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 }); }
   catch (error) {
     await sequelize.query("UPDATE operations SET statut='echec', erreur=:error, fin=NOW(3) WHERE id=:id", { replacements: { id, error: JSON.stringify({ detail: error instanceof Error ? error.message : 'File indisponible.' }) } });
@@ -117,6 +121,17 @@ function setSession(res: Response, user: User): void {
   const token = jwt.sign({ sub: user.id, role: user.role, tv: user.tokenVersion, iat: now, exp: now + Math.min(maxAge, config.JWT_TTL_MINUTES * 60), jti: randomBytes(16).toString('hex') }, privateKey, { algorithm: 'RS256' });
   const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : '';
   res.append('Set-Cookie', `sdn_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.min(maxAge, config.JWT_TTL_MINUTES * 60)}${secure}`);
+}
+
+export async function authenticateSessionCookie(cookieHeader: string): Promise<{ user: User; expiresAt: number } | null> {
+  try {
+    const token = parseCookies(cookieHeader).sdn_session;
+    if (!token) return null;
+    const claims = jwt.verify(token, publicKey, { algorithms: ['RS256'] }) as SessionClaims;
+    const user = await User.findByPk(claims.sub);
+    if (!user || user.etat !== 'actif' || user.tokenVersion !== claims.tv || user.doitChangerMotDePasse) return null;
+    return { user, expiresAt: Number(claims.exp ?? 0) * 1000 };
+  } catch { return null; }
 }
 
 const api = express.Router();
@@ -192,12 +207,46 @@ api.get('/topology', async (_req, res) => {
 });
 api.get('/metrics/summary', async (_req, res) => {
   try {
-    const [inspect, switches, flowCount, pending] = await Promise.all([
+    const [inspect, switches, flowCount, pending, history, alerts] = await Promise.all([
       infraClient.request<{ bridges: unknown[]; vms: Array<{ state: string }> }>('/inspect'), controllerClient.request<Array<{ connected: boolean }>>('/switches'),
       selectRows<{ total: number }>("SELECT COUNT(*) AS total FROM regles_flux WHERE etat='applique'"), selectRows<{ total: number }>("SELECT COUNT(*) AS total FROM operations WHERE statut IN ('en_attente','validation','application','verification','retour_arriere')"),
+      readMetricHistory(60), readActiveAlerts(),
     ]);
-    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: 0, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: 2_400_000, tendances: { machines: 1.2, debit: 4.8 } });
+    const latest = history.at(-1);
+    const first = history[0];
+    const trend = (start: number | undefined, end: number | undefined): number => start !== undefined && end !== undefined ? Number((((end - start) / Math.max(start, 1)) * 100).toFixed(1)) : 0;
+    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives), debit: trend(first?.debit_total_bps, latest?.debit_total_bps) } });
   } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE' }); }
+});
+api.get('/metrics/history', async (req, res) => {
+  const parsed = z.object({ minutes: z.coerce.number().int().min(1).max(60).default(60) }).safeParse(req.query);
+  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La fenêtre doit être comprise entre 1 et 60 minutes.');
+  try { const items = await readMetricHistory(parsed.data.minutes); res.json({ items, total: items.length, retention_minutes: 60 }); }
+  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de métriques indisponible.' }); }
+});
+api.get('/alerts', async (_req, res) => {
+  try { const items = await readActiveAlerts(); res.json({ items, total: items.length }); }
+  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'État des alertes indisponible.' }); }
+});
+api.get('/reconciliation', async (_req, res) => {
+  try { res.json({ rapport: await readLastReport() }); }
+  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Rapport de réconciliation indisponible.' }); }
+});
+api.post('/reconciliation/run', requireRole('operateur'), async (req, res) => {
+  try {
+    const report = await runReconciliation();
+    await appendAudit({ authorId: req.user?.id ?? null, authorEmail: req.user?.email ?? 'systeme@sdn.local', action: 'reconciliation.run', targetType: 'hotes', targetId: report.host_id, after: { report_id: report.id, ecarts: report.total } });
+    return res.status(202).json({ status: 'terminee', rapport: report });
+  } catch (error) { return res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: error instanceof Error ? error.message : 'Réconciliation indisponible.' }); }
+});
+api.post('/reconciliation/fix', requireRole('operateur'), async (req, res) => {
+  const key = validIdempotency(req);
+  if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
+  const report = await readLastReport();
+  if (!report) return problem(res, 409, 'RECONCILIATION_NOT_RUN', 'Lancez une comparaison avant de demander une correction.');
+  if (!report.total) return problem(res, 409, 'NO_DRIFT_FOUND', 'Aucun écart à corriger.');
+  const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id }, idempotencyKey: key });
+  return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
 });
 api.get('/operations', requireRole('operateur'), async (_req, res) => {
   const items = await selectRows<DbOperation>('SELECT * FROM operations ORDER BY cree_le DESC LIMIT 100');

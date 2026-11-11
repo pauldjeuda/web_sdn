@@ -10,19 +10,23 @@
 - Journal append-only protégé par déclencheurs MySQL, chaînage par empreintes et vérification avec compatibilité des anciennes dates tronquées.
 - File BullMQ et worker simulé pour créer/démarrer/arrêter des machines, appliquer l’isolation, vérifier la connectivité et compenser un échec.
 - Interface française : connexion et changement initial du mot de passe, tableau de bord, topologie, machines, modèles d’isolation, opérations, utilisateurs et audit.
+- Supervision simulée : débit calculé depuis les compteurs de ports, historique Redis d’une heure, alertes temporaires de switch/lien/VM et page de monitoring.
+- Réconciliation : détection périodique en lecture seule par défaut, comparaison des switchs, machines, liens inter-switchs et flux gérés; rapport Redis, alerte de dérive, réparation manuelle de machines/flux et reprise des règles après redémarrage du contrôleur.
+- Flux WebSocket `/ws` authentifié par cookie de session, origine autorisée, revérification périodique des sessions et filtrage des événements par rôle.
 - Simulateur de contrôleur/agent, dont inspection avec identifiants, injection de pannes et probe réseau.
-- Parcours Playwright : ajoute `vm7`, vérifie la connectivité, applique puis annule l’isolation, injecte une panne et vérifie l’audit.
+- Parcours Playwright : vérifie l’historique, l’accès WebSocket, les alertes switch/VM, crée une machine, vérifie la connectivité, applique puis annule l’isolation, teste la compensation, la resynchronisation après redémarrage du contrôleur, la réparation d’une dérive et l’audit.
 
 ### Vérifications effectuées
 
 - `npm run check` : lint, TypeScript et tests Vitest réussis (5 tests unitaires).
 - `docker compose up --build -d` : services compilés, migrations et seed terminés ; API saine sur `http://localhost:8080/api/v1/health`.
-- `npm run e2e` : 1 scénario Playwright réussi sur la pile Compose simulée.
+- `docker compose up --build -d` : reconstruction complète réussie ; API saine et services de la pile en fonctionnement.
+- `npm run e2e` : 1 scénario Playwright réussi (38 s) sur la pile Compose simulée, y compris l’alerte et le WebSocket.
 - Tests Python : agent 4/4 et Ryu 2/2 avec FakeRunner/faux messages ; Ruff passe et `mypy --strict sdn_agent` passe. L’exécution locale utilise Python 3.14, les versions cibles 3.12 et 3.9–3.10 n’étaient pas installées.
 - Le test E2E a enregistré le nouveau mot de passe du compte de démonstration dans `.env` sous `E2E_ADMIN_PASSWORD`. Ne pas publier cette valeur.
 
 ### Périmètre restant
 
-La plateforme n’atteint pas encore la définition de « terminé » du prompt. Les détails sont dans [`traceability.md`](traceability.md) et [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). En particulier, restent à compléter : la matrice complète des routes et tests de sécurité, les workflows CRUD de topologie et de règles, les autres modèles de politiques, les séries de métriques et alertes, WebSocket, la réconciliation, les contrats OpenAPI/contrat, ainsi que les tests de performance et de couverture.
+La plateforme n’atteint pas encore la définition de « terminé » du prompt. Les détails sont dans [`traceability.md`](traceability.md) et [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). En particulier, restent à compléter : la matrice complète des routes et tests de sécurité, les workflows CRUD de topologie et de règles, les autres modèles de politiques, la correction des écarts switch/lien, les métriques détaillées par port/lien, l’ensemble des alertes prescrites, les tests de contrat exhaustifs, ainsi que les tests de performance et de couverture.
 
 Les composants libvirt/OVS/Ryu n’ont pas été validés sur un hôte réel. Ne pas basculer `INFRA_MODE=real` avant les vérifications du runbook.

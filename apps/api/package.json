@@ -22,10 +22,12 @@
     "mysql2": "3.24.6",
     "sequelize": "6.37.8",
     "umzug": "3.8.2",
+    "ws": "^8.22.2",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/express": "5.0.5",
-    "@types/jsonwebtoken": "9.0.10"
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/ws": "^8.18.2"
   }
 }

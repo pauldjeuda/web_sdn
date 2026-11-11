@@ -41,6 +41,38 @@ paths:
     get:
       responses:
         '200': { description: Network KPI summary }
+        '503': { description: Metrics store or adapter unavailable }
+  /metrics/history:
+    get:
+      parameters:
+        - in: query
+          name: minutes
+          schema: { type: integer, minimum: 1, maximum: 60, default: 60 }
+      responses:
+        '200': { description: Samples collected during the requested window, retained for 60 minutes }
+        '422': { description: Invalid time window }
+        '503': { description: Metrics store unavailable }
+  /alerts:
+    get:
+      responses:
+        '200': { description: Currently active ephemeral network alerts }
+        '503': { description: Alert store unavailable }
+  /reconciliation:
+    get:
+      responses:
+        '200': { description: Most recent desired versus observed state report }
+  /reconciliation/run:
+    post:
+      responses:
+        '202': { description: Immediate comparison completed and report stored }
+        '403': { description: Operator role required }
+        '503': { description: An adapter is unavailable }
+  /reconciliation/fix:
+    post:
+      responses:
+        '202': { description: Reconciliation operation queued }
+        '409': { description: No report exists or no actionable drift was found }
+        '422': { description: Idempotency key missing }
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: sdn_session }
