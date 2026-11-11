@@ -1,0 +1,42 @@
+{
+  "name": "sdn-platform",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=24 <27"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "services/simulator"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n simulator,api,web -c cyan,green,magenta \"npm:dev --workspace=@sdn/simulator\" \"npm:dev --workspace=@sdn/api\" \"npm:dev --workspace=@sdn/web\"",
+    "build": "npm run build --workspaces --if-present",
+    "keys:gen": "node scripts/gen-keys.mjs",
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "e2e": "node scripts/e2e-runner.mjs",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@types/node": "24.10.0",
+    "@typescript-eslint/parser": "8.72.2",
+    "concurrently": "10.0.7",
+    "eslint": "10.14.0",
+    "prettier": "3.6.2",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "5.1.0"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "argon2@0.44.0": true
+  }
+}

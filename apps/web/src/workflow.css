@@ -1,0 +1,23 @@
+.machine-create-form{display:grid;grid-template-columns:minmax(130px,1fr) minmax(180px,1fr) auto;align-items:end;gap:14px;margin-top:18px}
+.machine-create-form label,.policy-card label{display:grid;gap:7px;color:var(--muted);font-size:11px;font-weight:700}
+.machine-create-form input,.machine-create-form select,.policy-card select{height:40px;width:100%;padding:0 11px;border:1px solid var(--border);border-radius:10px;background:var(--elev);color:var(--text);font-size:12px}
+.machine-create-form .primary-button{height:40px;white-space:nowrap}
+.form-feedback{margin:12px 0;color:var(--brand);font-size:12px;line-height:1.5}
+.row-actions{display:flex;gap:6px;align-items:center}
+.row-actions .secondary-button{padding:8px 10px;font-size:10px}
+.policy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.policy-card{min-height:255px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.policy-symbol{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:var(--accent-soft);color:var(--brand);font-size:20px}
+.policy-card h2{margin:0;font:500 22px 'Fraunces',serif;letter-spacing:-.4px}
+.policy-card p{margin:0 0 5px;color:var(--muted);font-size:12px;line-height:1.65;flex:1}
+.policy-card label{width:100%}
+.policy-card .primary-button{margin-top:3px}
+.policy-preview{margin-top:16px}
+.impact-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px;margin:14px 0 0;padding:0;list-style:none}
+.impact-list li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);font-size:11px}
+.impact-list li span:last-child{color:var(--muted)}
+.impact-list b{color:var(--accent);padding:0 5px}
+.table-panel td small{display:block;color:var(--muted);margin-top:4px;font-size:10px}
+.table-panel .status-pill{text-transform:capitalize}
+@media(max-width:900px){.policy-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.machine-create-form{grid-template-columns:1fr}.machine-create-form .primary-button{width:100%}.policy-grid{grid-template-columns:1fr}.policy-card{min-height:0}.impact-list{grid-template-columns:1fr}.row-actions{flex-wrap:wrap}}

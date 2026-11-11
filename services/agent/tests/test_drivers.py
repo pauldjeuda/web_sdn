@@ -1,0 +1,41 @@
+from sdn_agent.drivers.ovs_driver import OvsDriver
+from sdn_agent.drivers.runner import Result
+from sdn_agent.drivers.libvirt_driver import build_domain_xml
+
+
+class FakeRunner:
+    def __init__(self):
+        self.calls: list[list[str]] = []
+
+    def run(self, argv: list[str], timeout: float = 30.0) -> Result:
+        self.calls.append(argv)
+        return Result(0, "", "")
+
+
+def test_bridge_commands_are_argv_and_secure():
+    runner = FakeRunner()
+    OvsDriver(runner).put_bridge("br-int", "tcp:10.0.0.2:6653")
+    assert runner.calls == [
+        ["ovs-vsctl", "--may-exist", "add-br", "br-int"],
+        ["ovs-vsctl", "set", "bridge", "br-int", "protocols=OpenFlow13"],
+        ["ovs-vsctl", "set-fail-mode", "br-int", "secure"],
+        ["ovs-vsctl", "set-controller", "br-int", "tcp:10.0.0.2:6653"],
+    ]
+
+
+def test_domain_xml_uses_elementtree_fields():
+    xml = build_domain_xml("vm1", 2, 1024, "/var/lib/sdn/vm1.qcow2", "br-int", "02:00:00:00:00:01", "v-vm1")
+    assert "<domain type=\"kvm\">" in xml
+    assert "<virtualport type=\"openvswitch\"" in xml
+    assert "<source bridge=\"br-int\"" in xml
+
+
+def test_invalid_switch_name_never_reaches_runner():
+    runner = FakeRunner()
+    try:
+        OvsDriver(runner).put_bridge("br;shutdown", "tcp:10.0.0.2:6653")
+    except ValueError as error:
+        assert str(error) == "INVALID_NAME"
+    else:
+        raise AssertionError("unsafe bridge name should be rejected")
+    assert runner.calls == []

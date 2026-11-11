@@ -1,0 +1,23 @@
+.PHONY: up down logs check test seed reset e2e contract gen-keys
+up:
+	node scripts/bootstrap-env.mjs
+	node scripts/gen-keys.mjs
+	docker compose up --build -d
+down:
+	docker compose down
+logs:
+	docker compose logs -f --tail=100
+check:
+	npm run check
+test:
+	npm test
+seed:
+	npm run seed:demo
+reset:
+	docker compose down -v
+e2e:
+	npm run e2e
+contract:
+	npm run contract --workspace=@sdn/simulator
+gen-keys:
+	node scripts/gen-keys.mjs

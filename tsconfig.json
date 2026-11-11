@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/shared" },
+    { "path": "./packages/netmodel" },
+    { "path": "./services/simulator" },
+    { "path": "./apps/api" },
+    { "path": "./apps/web" }
+  ]
+}

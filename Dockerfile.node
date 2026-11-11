@@ -1,0 +1,20 @@
+FROM node:24.22.2-alpine
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY packages/netmodel/package.json ./packages/netmodel/package.json
+COPY services/simulator/package.json ./services/simulator/package.json
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+RUN npm ci
+COPY packages ./packages
+COPY services/simulator ./services/simulator
+COPY apps/api ./apps/api
+COPY scripts ./scripts
+COPY docker ./docker
+COPY tsconfig.base.json tsconfig.json ./
+RUN npm run build --workspace=@sdn/shared && npm run build --workspace=@sdn/netmodel && npm run build --workspace=@sdn/simulator && npm run build --workspace=@sdn/api
+RUN addgroup -S sdn && adduser -S sdn -G sdn
+USER sdn:sdn
+EXPOSE 3000 9000
+CMD ["npm", "run", "start", "--workspace=@sdn/api"]

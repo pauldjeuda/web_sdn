@@ -1,0 +1,31 @@
+{
+  "name": "@sdn/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -b",
+    "start": "node dist/server.js",
+    "worker": "node dist/worker.js",
+    "migrate": "tsx src/migrate.ts"
+  },
+  "dependencies": {
+    "@sdn/netmodel": "0.1.0",
+    "@sdn/shared": "0.1.0",
+    "argon2": "0.44.0",
+    "bullmq": "^6.7.4",
+    "express": "5.3.0",
+    "helmet": "8.1.0",
+    "ioredis": "5.8.2",
+    "jsonwebtoken": "9.0.2",
+    "mysql2": "3.24.6",
+    "sequelize": "6.37.8",
+    "umzug": "3.8.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.5",
+    "@types/jsonwebtoken": "9.0.10"
+  }
+}

@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Atelier SDN API
+  version: 0.1.0
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: API liveness }
+  /ready:
+    get:
+      security: []
+      responses:
+        '200': { description: Dependencies ready }
+        '503': { description: A dependency is unavailable }
+  /auth/csrf:
+    get:
+      security: []
+      responses:
+        '200': { description: Double-submit token cookie and value }
+  /auth/login:
+    post:
+      security: []
+      responses:
+        '200': { description: Session cookie issued }
+        '401': { description: Invalid credentials }
+  /auth/me:
+    get:
+      responses:
+        '200': { description: Current authenticated account }
+        '401': { description: Session required }
+  /topology:
+    get:
+      responses:
+        '200': { description: Desired and observed topology snapshot }
+        '503': { description: Adapter unavailable }
+  /metrics/summary:
+    get:
+      responses:
+        '200': { description: Network KPI summary }
+components:
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: sdn_session }

@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: SDN Infrastructure Agent Contract
+  version: 0.1.0
+servers:
+  - url: https://agent-management:8443
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      responses:
+        '200': { description: Agent health and driver availability }
+  /inspect:
+    get:
+      responses:
+        '200': { description: Bridges, ports, and virtual machines }
+  /bridges/{name}:
+    put:
+      responses:
+        '200': { description: Bridge created or reconciled }
+    delete:
+      responses:
+        '204': { description: Bridge deleted }
+  /vms/{name}:
+    put:
+      responses:
+        '200': { description: VM definition created or reconciled }
+    delete:
+      responses:
+        '204': { description: VM deleted }
+  /vms/{name}/start:
+    post:
+      responses:
+        '202': { description: VM start accepted }
+  /vms/{name}/stop:
+    post:
+      responses:
+        '202': { description: VM stop accepted }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }

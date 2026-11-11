@@ -1,0 +1,30 @@
+# Traçabilité
+
+État au 11 novembre 2026. « Partiel » signifie que le socle ou un parcours représentatif existe, sans couvrir toute l’exigence du prompt.
+
+| Exigence | Fichiers principaux | État et vérification |
+|---|---|---|
+| BF1 Authentification | `apps/api/src/app.ts`, `apps/api/src/db.ts` | Partiel : JWT RS256, argon2id, cookies, CSRF, changement de mot de passe et limitation de connexion. Matrice complète de sécurité et renouvellement de session à faire. |
+| BF2 Rôles | `apps/api/src/app.ts`, `apps/web/src/App.tsx` | Partiel : contrôle hiérarchique, gestion de comptes et protection du dernier administrateur ; tests rôle × route à faire. |
+| BF3 Topologie | `apps/api/src/app.ts`, `services/simulator/src/server.ts` | Partiel : lecture comparant état voulu et observé. CRUD complet des hôtes, switches et liens à faire. |
+| BF4 Visualisation en direct | `apps/web/src/App.tsx` | Partiel : SVG local et rafraîchissement périodique. React Flow, édition du graphe et WebSocket à faire. |
+| BF5 Machines | `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `services/simulator/src/server.ts` | Partiel : création, démarrage, arrêt et probe simulés ; la console retourne 409 en mode simulé. Console noVNC réelle et scénarios d’erreur supplémentaires à faire. |
+| BF6 Règles OpenFlow | `packages/netmodel/src`, `apps/api/src/worker.ts` | Partiel : compilation, cookies gérés et application par worker disponibles ; CRUD/UI et couverture de sécurité des règles à compléter. |
+| BF7 Modèles | `packages/netmodel/src/templates`, `apps/api/src/app.ts`, `apps/web/src/App.tsx` | Partiel : isolation de bout en bout ; compilateurs pare-feu et limitation de débit présents, workflows UI/API et meters non terminés. |
+| BF8 Aperçu et contrôle | `apps/api/src/app.ts`, `packages/netmodel/src/conflicts.ts`, `packages/netmodel/src/reachability.ts` | Partiel : aperçu d’isolation, impact de connectivité, protection de gestion et conflits de règles ; tables exhaustives de cas et contrôles de tous les modèles à faire. |
+| BF9 Retour arrière | `apps/api/src/app.ts`, `apps/api/src/worker.ts` | Partiel : aperçu et retour arrière pour l’application d’une politique ; restauration générale, annulation en cascade et échec de compensation à tester/compléter. |
+| BF10 Supervision | `apps/api/src/app.ts`, `apps/web/src/App.tsx` | Partiel : résumé/KPI simulés. Historique de métriques, alertes et diffusion WebSocket à faire. |
+| BF11 Audit | `apps/api/src/audit.ts`, `apps/api/src/migrate.ts`, `docker/mysql/001-schema.sql` | Partiel : journal append-only, déclencheurs, privilèges MySQL et vérification de chaîne ; tests de sécurité de modification et de falsification à faire. Parcours E2E de vérification réussi. |
+| BF12 Resynchronisation | `apps/api/src/app.ts`, `apps/api/src/worker.ts` | Non réalisé : la lecture expose des écarts, mais le réconciliateur, les reprises et la resynchronisation après reconnexion restent à faire. |
+| CU1–CU9 | `apps/web/src/App.tsx`, `apps/api/src/app.ts` | Partiel : certaines pages et le parcours E2E machine/isolation/annulation sont fonctionnels ; tous les parcours utilisateur du prompt ne sont pas couverts. |
+| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | Partiel : authentification, rôles, idempotence, verrous, compensation, protection de gestion et audit implémentés par endroits ; réconciliation et un test nommé pour chaque règle restent à faire. |
+| BNF sécurité, performance, fiabilité, utilisabilité | configuration, Compose, API, UI et scripts | Partiel : secrets locaux ignorés par Git, images Node non-root et plusieurs protections applicatives ; audits complets, mesure p95 < 5 s, charge, accessibilité et couverture ≥ 80 % à faire. |
+
+## Vérifications présentes
+
+- `packages/netmodel/test` : Vitest (5 tests unitaires).
+- `apps/web/test/e2e/isolation.spec.mjs` : un parcours Playwright sur Compose simulé, incluant succès, retour arrière et compensation.
+- `npm run check` : lint, typecheck et Vitest.
+- `npm run e2e` : 1 test Playwright réussi.
+
+La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). Les composants agent/Ryu et les opérations sur KVM/OVS sont explicitement non validés en environnement réel.
