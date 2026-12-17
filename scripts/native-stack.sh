@@ -16,7 +16,8 @@ load_env() { set -a; # shellcheck disable=SC1091
     CONTROLLER_URL=http://127.0.0.1:9000/controller INFRA_URL=http://127.0.0.1:9000/infra \
     JWT_PRIVATE_KEY_PATH="$ROOT/keys/jwt.key" JWT_PUBLIC_KEY_PATH="$ROOT/keys/jwt.pub" \
     APP_BASE_URL="https://localhost:8443" COOKIE_SECURE=true \
-    TRUST_PROXY_HOPS="${TRUST_PROXY_HOPS:-1}" RATE_LIMIT_LOGIN_IP_MAX="${RATE_LIMIT_LOGIN_IP_MAX:-1000}"; }
+    TRUST_PROXY_HOPS="${TRUST_PROXY_HOPS:-1}" RATE_LIMIT_LOGIN_IP_MAX="${RATE_LIMIT_LOGIN_IP_MAX:-1000}" \
+    RATE_LIMIT_API_PER_MIN="${RATE_LIMIT_API_PER_MIN:-6000}" RATE_LIMIT_MUTATIONS_PER_MIN="${RATE_LIMIT_MUTATIONS_PER_MIN:-1200}"; }
 
 spawn() { local name="$1"; shift
   (cd "$ROOT/${WORKDIR:-.}" && nohup "$@" >"$RUN/logs/$name.log" 2>&1 & echo $! >"$RUN/$name.pid"); }

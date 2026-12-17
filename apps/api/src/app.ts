@@ -11,13 +11,15 @@ import { computeImpact, compileIsolation, cookieForRule, detectConflicts, protec
 import { changePasswordSchema, createMachineSchema, createUserSchema, loginSchema, policyRequestSchema, ruleSchema, updateUserSchema, type Role } from '@sdn/shared';
 import { appendAudit, listAudit, verifyAuditChain } from './audit.js';
 import { digest, hit } from './ratelimit.js';
+import { ACTIVE_STATUSES } from './operation-states.js';
 import { expressRouteKeys, findRoute, isMutation, roleAllows } from './access.js';
 import { config } from './config.js';
 import { sequelize, User } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
 import { operationsQueue } from './jobs.js';
 import { publishSdnEvent } from './events.js';
-import { readActiveAlerts, readMetricHistory } from './monitoring.js';
+import { listAlerts } from './alerts.js';
+import { METRICS_RETENTION_HOURS, readActiveAlerts, readMetricHistory } from './monitoring.js';
 import { readLastReport, runReconciliation } from './reconciliation.js';
 
 type SessionClaims = jwt.JwtPayload & { role: Role; tv: number; sub: string; iat: number };
@@ -51,6 +53,7 @@ app.use('/api/v1', async (req, res, next) => {
   try {
     const spec = findRoute(req.method, req.path);
     if (!spec) return problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.');
+    if (spec.alias) { res.setHeader('Deprecation', 'true'); res.setHeader('Link', `</api/v1/topology${req.path}>; rel="successor-version"`); }
     if (spec.access === 'public') {
       if (req.path === '/auth/login') {
         const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
@@ -93,15 +96,61 @@ app.use('/api/v1', async (req, res, next) => {
         return problem(res, 429, 'RATE_LIMITED', 'Trop de requêtes. Réessayez dans quelques instants.');
       }
     }
+    if (spec.idempotent) { const handled = await applyIdempotency(req, res, user); if (handled) return; }
     next();
-  } catch { return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session invalide.'); }
+  } catch (error) {
+    // Seul un jeton invalide ou expiré est une erreur d'authentification ; toute autre panne (base, Redis, audit) reste une erreur serveur.
+    if (error instanceof jwt.JsonWebTokenError) return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session invalide.');
+    return next(error);
+  }
 });
+
+/**
+ * Cahier §5.5 « Aucun effet en double » : toute mutation idempotente exige `Idempotency-Key`.
+ * Une même clé (même utilisateur, même requête) rejoue la réponse d'origine sans réexécuter l'action ;
+ * la même clé avec une requête différente est refusée ; une exécution en cours renvoie 409.
+ */
+async function applyIdempotency(req: Request, res: Response, user: User): Promise<boolean> {
+  const key = validIdempotency(req);
+  if (!key) { problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).'); return true; }
+  const fingerprint = createHash('sha256').update(`${req.method} ${req.originalUrl.split('?')[0]} ${JSON.stringify(req.body ?? {})}`).digest('hex');
+  const redisKey = `idem:${user.id}:${digest(key)}`;
+  if (redis.status === 'wait') await redis.connect();
+  const claimed = await redis.set(redisKey, JSON.stringify({ state: 'en_cours', fingerprint }), 'EX', 86_400, 'NX');
+  if (claimed !== 'OK') {
+    const previous = JSON.parse(await redis.get(redisKey) ?? 'null') as { state: string; fingerprint: string; status?: number; type?: string; body?: string; location?: string } | null;
+    if (!previous) { problem(res, 409, 'IDEMPOTENCY_IN_PROGRESS', 'Une requête avec cette clé vient d’expirer ; réessayez.'); return true; }
+    if (previous.fingerprint !== fingerprint) { problem(res, 422, 'IDEMPOTENCY_KEY_REUSED', 'Cette clé d’idempotence a déjà servi pour une autre requête.'); return true; }
+    if (previous.state === 'en_cours') { problem(res, 409, 'IDEMPOTENCY_IN_PROGRESS', 'Cette requête est déjà en cours de traitement.'); return true; }
+    res.setHeader('Idempotent-Replayed', 'true');
+    if (previous.location) res.setHeader('Location', previous.location);
+    res.status(previous.status ?? 200).type(previous.type ?? 'application/json').send(previous.body ?? '');
+    return true;
+  }
+  let stored = false;
+  const store = (body: unknown): void => {
+    if (stored) return; stored = true;
+    const status = res.statusCode;
+    if (status >= 500 || status === 429) void redis.del(redisKey);
+    else void redis.set(redisKey, JSON.stringify({ state: 'terminee', fingerprint, status, type: String(res.get('Content-Type') ?? 'application/json').split(';')[0], body: typeof body === 'string' ? redactSecrets(body) : '', location: res.get('Location') ?? undefined }), 'EX', 86_400);
+  };
+  const send = res.send.bind(res) as (body?: unknown) => Response;
+  res.send = ((body?: unknown): Response => { store(body); return send(body); }) as typeof res.send;
+  const end = res.end.bind(res) as (...args: unknown[]) => Response;
+  res.end = ((...args: unknown[]): Response => { store(undefined); return end(...args); }) as typeof res.end;
+  return false;
+}
 
 function problem(res: Response, status: number, code: string, detail: string, extra: Record<string, unknown> = {}): Response {
   return res.status(status).type('application/problem+json').json({ type: `https://sdn.local/errors/${code}`, title: status === 401 ? 'Authentification requise' : 'Requête refusée', status, code, detail, ...extra });
 }
 function parseCookies(header: string): Record<string, string> { return Object.fromEntries(header.split(';').map((part) => part.trim().split('=').map(decodeURIComponent)).filter((pair) => pair.length === 2) as [string, string][]); }
 function safeEqual(left: string, right: string): boolean { const a = createHash('sha256').update(left).digest(); const b = createHash('sha256').update(right).digest(); return timingSafeEqual(a, b); }
+/** Un secret ne doit jamais être conservé dans le cache de rejeu : le rejeu renvoie la réponse sans le mot de passe initial. */
+function redactSecrets(raw: string): string {
+  try { const value = JSON.parse(raw) as Record<string, unknown>; if (value && typeof value === 'object' && 'mot_de_passe_initial' in value) { delete value.mot_de_passe_initial; value.mot_de_passe_initial_masque = true; return JSON.stringify(value); } } catch { /* corps non JSON : conservé tel quel */ }
+  return raw;
+}
 function userDto(user: User): Record<string, unknown> { return { id: user.id, nom: user.nom, email: user.email, role: user.role, doit_changer_mot_de_passe: user.doitChangerMotDePasse }; }
 type DbOperation = { id: string; type: string; cible_type: string; cible_id: string; parametres: unknown; etat_precedent: unknown; etapes: unknown; statut: string; annulee_par_id: string | null; operation_parente_id: string | null; cree_le: Date; debut: Date; fin: Date | null; duree_ms: number | null; erreur: unknown };
 type DbMachine = { id: string; hote_id: string; switch_id: string; nom: string; etat: string; vcpu: number; memoire_mo: number; disque_go: number; image: string; adresse_mac: string; adresse_ip: string | null; port_ovs: string | null; statut_sync: string; version: number; switch_nom?: string; dpid?: string };
@@ -110,6 +159,16 @@ async function selectRows<T extends object>(sql: string, replacements: Record<st
 }
 function decoded<T>(value: T | string | null): T | null { return value === null ? null : typeof value === 'string' ? JSON.parse(value) as T : value; }
 function macForId(id: string): string { return `02:${id.replaceAll('-', '').slice(0, 10).match(/.{2}/g)?.join(':') ?? '00:00:00:00:00'}`; }
+const ACTIVE_SQL = ACTIVE_STATUSES.map((status) => `'${status}'`).join(',');
+/** RG8 : opération active qui touche déjà une des machines (opération directe ou modèle de politique). */
+async function activeOperationOnMachines(ids: string[]): Promise<string | undefined> {
+  if (!ids.length) return undefined;
+  const [row] = await selectRows<{ id: string }>(
+    `SELECT id FROM operations WHERE statut IN (${ACTIVE_SQL}) AND ((cible_type='machines' AND cible_id IN (:ids)) OR (type='appliquer_modele' AND JSON_OVERLAPS(JSON_EXTRACT(parametres,'$.machine_ids'), CAST(:json AS JSON)))) LIMIT 1`,
+    { ids, json: JSON.stringify(ids) },
+  );
+  return row?.id;
+}
 function validIdempotency(req: Request): string | undefined { const key = req.get('Idempotency-Key'); return key && /^[A-Za-z0-9._:-]{8,80}$/.test(key) ? key : undefined; }
 async function queueOperation(input: { id?: string; type: string; targetType: string; targetId: string; user: User; params: Record<string, unknown>; snapshot?: unknown; idempotencyKey: string; parentId?: string; transaction?: Transaction }): Promise<{ id: string; duplicate: boolean }> {
   const existing = await sequelize.query<{ id: string; parametres: unknown }>('SELECT id,parametres FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { replacements: { author: input.user.id, key: input.idempotencyKey }, type: QueryTypes.SELECT, ...(input.transaction ? { transaction: input.transaction } : {}) });
@@ -245,14 +304,27 @@ api.get('/metrics/summary', async (_req, res) => {
     res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives), debit: trend(first?.debit_total_bps, latest?.debit_total_bps) } });
   } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE' }); }
 });
+const RETENTION_MINUTES = METRICS_RETENTION_HOURS * 60;
+const historyQuery = z.object({ minutes: z.coerce.number().int().min(1).max(RETENTION_MINUTES).default(60) });
 api.get('/metrics/history', async (req, res) => {
-  const parsed = z.object({ minutes: z.coerce.number().int().min(1).max(60).default(60) }).safeParse(req.query);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La fenêtre doit être comprise entre 1 et 60 minutes.');
-  try { const items = await readMetricHistory(parsed.data.minutes); res.json({ items, total: items.length, retention_minutes: 60 }); }
+  const parsed = historyQuery.safeParse(req.query);
+  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', `La fenêtre doit être comprise entre 1 et ${RETENTION_MINUTES} minutes (24 h).`);
+  try { const items = await readMetricHistory(parsed.data.minutes); res.json({ items, total: items.length, retention_minutes: RETENTION_MINUTES }); }
   catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de métriques indisponible.' }); }
 });
-api.get('/alerts', async (_req, res) => {
-  try { const items = await readActiveAlerts(); res.json({ items, total: items.length }); }
+api.get('/metrics', async (req, res) => {
+  const parsed = historyQuery.safeParse(req.query);
+  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', `La fenêtre doit être comprise entre 1 et ${RETENTION_MINUTES} minutes (24 h).`);
+  try {
+    const items = await readMetricHistory(parsed.data.minutes);
+    res.json({ items, total: items.length, fenetre_minutes: parsed.data.minutes, retention_minutes: RETENTION_MINUTES, dernier: items.at(-1) ?? null });
+  } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de métriques indisponible.' }); }
+});
+const alertsQuery = z.object({ statut: z.enum(['ouverte', 'resolue', 'toutes']).default('ouverte'), limit: z.coerce.number().int().min(1).max(500).default(100) });
+api.get('/alerts', async (req, res) => {
+  const parsed = alertsQuery.safeParse(req.query);
+  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Filtre d’alertes invalide (statut : ouverte, resolue ou toutes).');
+  try { const items = await listAlerts(parsed.data.statut, parsed.data.limit); res.json({ items, total: items.length }); }
   catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'État des alertes indisponible.' }); }
 });
 api.get('/reconciliation', async (_req, res) => {
@@ -272,6 +344,8 @@ api.post('/reconciliation/fix', async (req, res) => {
   const report = await readLastReport();
   if (!report) return problem(res, 409, 'RECONCILIATION_NOT_RUN', 'Lancez une comparaison avant de demander une correction.');
   if (!report.total) return problem(res, 409, 'NO_DRIFT_FOUND', 'Aucun écart à corriger.');
+  const [busyHost] = await selectRows<{ id: string }>(`SELECT id FROM operations WHERE type='reconcilier' AND cible_id=:host AND statut IN (${ACTIVE_SQL}) LIMIT 1`, { host: report.host_id });
+  if (busyHost) return problem(res, 409, 'TARGET_BUSY', 'Une correction est déjà en cours sur cet hôte.', { operation_id: busyHost.id });
   const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id }, idempotencyKey: key });
   return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
 });
@@ -285,11 +359,11 @@ api.get('/flows', async (_req, res) => {
 });
 api.get('/policies/templates', (_req, res) => res.json({ items: [{ code: 'isolation', nom: 'Isolation', description: 'Bloque les échanges vers et depuis les machines sélectionnées.' }, { code: 'pare_feu_simple', nom: 'Pare-feu simple', description: 'Autorise ou bloque des protocoles et ports ciblés.' }, { code: 'limitation_debit', nom: 'Limitation de débit', description: 'Limite le débit entrant ou sortant.' }] }));
 
-api.get('/machines', async (_req, res) => {
+api.get(['/topology/machines', '/machines'], async (_req, res) => {
   const items = await selectRows<DbMachine>('SELECT m.*,s.nom AS switch_nom,s.dpid FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.supprime_le IS NULL ORDER BY m.nom');
   res.json({ items, total: items.length });
 });
-api.post('/machines', async (req, res) => {
+api.post(['/topology/machines', '/machines'], async (req, res) => {
   const parsed = createMachineSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres de la machine sont invalides.', { violations: parsed.error.issues });
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
@@ -331,20 +405,20 @@ api.post('/machines', async (req, res) => {
   return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, machine_id: id, status: 'en_attente' });
 });
 for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['stop', '/stop', 'arreter_machine']] as const) {
-  api.post(`/machines/:id${path}`, async (req, res) => {
+  api.post([`/topology/machines/:id${path}`, `/machines/:id${path}`], async (req, res) => {
     const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
     const machineId = typeof req.params.id === 'string' ? req.params.id : '';
     const machine = await selectRows<DbMachine>('SELECT * FROM machines WHERE id=:id AND supprime_le IS NULL LIMIT 1', { id: machineId });
     if (!machine[0]) return problem(res, 404, 'NOT_FOUND', 'Machine introuvable.');
     const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
     if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
-    const active = await selectRows<{ id: string }>("SELECT id FROM operations WHERE cible_id=:id AND statut IN ('en_attente','validation','application','verification','retour_arriere') LIMIT 1", { id: machineId });
-    if (active[0]) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur cette machine.', { operation_id: active[0].id });
+    const busy = await activeOperationOnMachines([machineId]);
+    if (busy) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur cette machine.', { operation_id: busy });
     const result = await queueOperation({ type: opType, targetType: 'machines', targetId: machineId, user: req.user as User, params: {}, snapshot: { etat: machine[0].etat }, idempotencyKey: key });
     return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate, action: verb });
   });
 }
-api.get('/machines/:id/console', (_req, res) => problem(res, 409, 'CONSOLE_UNAVAILABLE_SIMULATED', 'La console est disponible uniquement avec une infrastructure réelle.'));
+api.get(['/topology/machines/:id/console', '/machines/:id/console'], (_req, res) => problem(res, 409, 'CONSOLE_UNAVAILABLE_SIMULATED', 'La console est disponible uniquement avec une infrastructure réelle.'));
 
 function normalizeRule(rule: RuleSpec): RuleSpec {
   const criteria = { ...rule.criteres };
@@ -397,6 +471,8 @@ api.post('/policies/apply', async (req, res) => {
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
   const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
   if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
+  const busy = await activeOperationOnMachines(parsed.data.parametres.machines);
+  if (busy) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur une des machines choisies.', { operation_id: busy });
   const preview = await policyPreview(parsed.data.parametres);
   if (preview.violations.length) return problem(res, 409, 'RULE_PROTECTED_MANAGEMENT', 'Le modèle contient une règle interdite.', { violations: preview.violations });
   const instanceId = randomUUID(); const operationId = randomUUID(); const flowIds: number[] = [];
@@ -435,7 +511,6 @@ const simulatorFaultSchema = z.object({
 }).strict();
 api.post('/simulator/faults', async (req, res) => {
   if (config.INFRA_MODE !== 'simulated') return problem(res, 404, 'NOT_FOUND', 'L’injection de pannes n’existe qu’en mode simulé.');
-  if (config.INFRA_MODE !== 'simulated') return problem(res, 409, 'VALIDATION_FAILED', 'L’injection de pannes est disponible uniquement en mode simulé.');
   const parsed = simulatorFaultSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Le scénario de panne est invalide.', { violations: parsed.error.issues });
   const result = await simulatorClient.request<Record<string, unknown>>('/sim/faults', { method: 'POST', body: JSON.stringify(parsed.data) });
@@ -525,7 +600,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const known = error as { type?: string; status?: number };
   if (known.type === 'entity.parse.failed') { problem(res, 400, 'VALIDATION_FAILED', 'Le corps de la requête n’est pas un JSON valide.'); return; }
   if (known.type === 'entity.too.large') { problem(res, 413, 'VALIDATION_FAILED', 'Le corps de la requête est trop volumineux.'); return; }
-  process.stderr.write(`request=${res.getHeader('X-Request-Id')} error=${error instanceof Error ? error.name : 'unknown'}\n`);
+  process.stderr.write(`request=${res.getHeader('X-Request-Id')} error=${error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'unknown'}\n`);
   problem(res, 500, 'INTERNAL', 'Une erreur inattendue est survenue.');
 });
 export const declaredRouteKeys = (): string[] => expressRouteKeys(api as unknown as Parameters<typeof expressRouteKeys>[0]);

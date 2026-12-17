@@ -48,7 +48,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   await expect(dashboardHeading).toBeVisible();
 
   const metrics = await requestJson(await page.request.get('/api/v1/metrics/history?minutes=60'));
-  expect(metrics.retention_minutes).toBe(60);
+  expect(metrics.retention_minutes).toBe(1440); // rétention de 24 h (cahier)
   expect(Array.isArray(metrics.items)).toBe(true);
   const alertsBefore = await requestJson(await page.request.get('/api/v1/alerts'));
   expect(Array.isArray(alertsBefore.items)).toBe(true);
@@ -58,7 +58,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   try {
     const csrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
     disconnectFault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
-      headers: { 'x-csrf-token': csrf.csrfToken },
+      headers: { 'x-csrf-token': csrf.csrfToken, 'idempotency-key': crypto.randomUUID() },
       data: { kind: 'switch_disconnect', params: { switch: 's1' } },
     }));
     await expect.poll(async () => {
@@ -69,7 +69,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   } finally {
     if (disconnectFault) {
       const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
-      const removeFault = await page.request.delete(`/api/v1/simulator/faults/${disconnectFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+      const removeFault = await page.request.delete(`/api/v1/simulator/faults/${disconnectFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken, 'idempotency-key': crypto.randomUUID() } });
       expect(removeFault.status()).toBe(204);
     }
   }
@@ -122,7 +122,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   const beforeRestartIds = new Set(beforeRestartOperations.items.map((item) => item.id));
   const restartCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
   const restartFault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
-    headers: { 'x-csrf-token': restartCsrf.csrfToken },
+    headers: { 'x-csrf-token': restartCsrf.csrfToken, 'idempotency-key': crypto.randomUUID() },
     data: { kind: 'controller_restart', params: { keep_flows: false } },
   }));
   try {
@@ -136,7 +136,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     expect(afterResync.allowed).toBe(false);
   } finally {
     const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
-    const removeRestart = await page.request.delete(`/api/v1/simulator/faults/${restartFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+    const removeRestart = await page.request.delete(`/api/v1/simulator/faults/${restartFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken, 'idempotency-key': crypto.randomUUID() } });
     expect(removeRestart.status()).toBe(204);
   }
 
@@ -153,7 +153,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
 
   const csrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
   const fault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
-    headers: { 'x-csrf-token': csrf.csrfToken },
+    headers: { 'x-csrf-token': csrf.csrfToken, 'idempotency-key': crypto.randomUUID() },
     data: { kind: 'fail_next', params: { target: 'putFlow', count: 1 } },
   }));
   try {
@@ -173,13 +173,13 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     expect(afterFailure.allowed).toBe(true);
   } finally {
     const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
-    const removeFault = await page.request.delete(`/api/v1/simulator/faults/${fault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+    const removeFault = await page.request.delete(`/api/v1/simulator/faults/${fault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken, 'idempotency-key': crypto.randomUUID() } });
     expect(removeFault.status()).toBe(204);
   }
 
   const crashCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
   const crashFault = await requestJson(await page.request.post('/api/v1/simulator/faults', {
-    headers: { 'x-csrf-token': crashCsrf.csrfToken },
+    headers: { 'x-csrf-token': crashCsrf.csrfToken, 'idempotency-key': crypto.randomUUID() },
     data: { kind: 'vm_crash', params: { vm: createdVmName } },
   }));
   try {
@@ -217,7 +217,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(false);
   } finally {
     const cleanupCsrf = await requestJson(await page.request.get('/api/v1/auth/csrf'));
-    const removeCrash = await page.request.delete(`/api/v1/simulator/faults/${crashFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken } });
+    const removeCrash = await page.request.delete(`/api/v1/simulator/faults/${crashFault.id}`, { headers: { 'x-csrf-token': cleanupCsrf.csrfToken, 'idempotency-key': crypto.randomUUID() } });
     expect(removeCrash.status()).toBe(204);
   }
 

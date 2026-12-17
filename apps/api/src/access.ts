@@ -6,31 +6,66 @@ import type { Role } from '@sdn/shared';
  * Toute route absente de ce registre est refusée (404) avant d'atteindre un gestionnaire.
  */
 export type Access = 'public' | Role;
-export type RouteSpec = { method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; path: string; access: Access; passwordChangeAllowed?: boolean };
+export type RouteSpec = {
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; path: string; access: Access;
+  /** Autorisée même si le compte doit encore changer son mot de passe. */
+  passwordChangeAllowed?: boolean;
+  /** Mutation qui exige `Idempotency-Key` : une même clé ne produit qu'un seul effet (réponse rejouée). */
+  idempotent?: boolean;
+  /** Ancien chemin conservé temporairement ; supprimé en phase 11. */
+  alias?: boolean;
+  resume: string; succes: number;
+};
 
-const r = (method: RouteSpec['method'], path: string, access: Access, extra: Partial<RouteSpec> = {}): RouteSpec => ({ method, path, access, ...extra });
+type Extra = Partial<Pick<RouteSpec, 'passwordChangeAllowed' | 'idempotent' | 'alias' | 'succes'>>;
+const r = (method: RouteSpec['method'], path: string, access: Access, resume: string, extra: Extra = {}): RouteSpec => ({
+  method, path, access, resume, succes: extra.succes ?? (method === 'POST' ? 201 : 200), ...extra,
+});
+const mutation = (method: RouteSpec['method'], path: string, access: Access, resume: string, extra: Extra = {}): RouteSpec => r(method, path, access, resume, { idempotent: true, ...extra });
+
+const machineRoutes = (prefix: string, alias: boolean): RouteSpec[] => [
+  r('GET', prefix, 'observateur', 'Liste des machines (état voulu et observé).', { alias }),
+  mutation('POST', prefix, 'operateur', 'Créer une machine (opération asynchrone).', { alias, succes: 202 }),
+  mutation('POST', `${prefix}/:id/start`, 'operateur', 'Démarrer une machine (opération asynchrone).', { alias, succes: 202 }),
+  mutation('POST', `${prefix}/:id/stop`, 'operateur', 'Arrêter une machine (opération asynchrone).', { alias, succes: 202 }),
+  r('GET', `${prefix}/:id/console`, 'operateur', 'Accéder à la console de la machine.', { alias }),
+];
 
 export const ROUTES: readonly RouteSpec[] = [
-  r('GET', '/health', 'public'), r('GET', '/ready', 'public'), r('GET', '/version', 'public'),
-  r('GET', '/auth/csrf', 'public'), r('POST', '/auth/login', 'public'),
-  r('GET', '/auth/me', 'observateur', { passwordChangeAllowed: true }),
-  r('POST', '/auth/logout', 'observateur', { passwordChangeAllowed: true }),
-  r('POST', '/auth/change-password', 'observateur', { passwordChangeAllowed: true }),
-  r('GET', '/topology', 'observateur'),
-  r('GET', '/machines', 'observateur'), r('POST', '/machines', 'operateur'),
-  r('POST', '/machines/:id/start', 'operateur'), r('POST', '/machines/:id/stop', 'operateur'),
-  r('GET', '/machines/:id/console', 'operateur'),
-  r('GET', '/flows', 'observateur'), r('POST', '/flows/preview', 'operateur'),
-  r('GET', '/policies/templates', 'observateur'),
-  r('POST', '/policies/preview', 'operateur'), r('POST', '/policies/apply', 'operateur'),
-  r('GET', '/connectivity/probe', 'observateur'),
-  r('GET', '/operations', 'operateur'), r('GET', '/operations/:id', 'operateur'),
-  r('GET', '/operations/:id/rollback-preview', 'operateur'), r('POST', '/operations/:id/rollback', 'operateur'),
-  r('GET', '/metrics/summary', 'observateur'), r('GET', '/metrics/history', 'observateur'), r('GET', '/alerts', 'observateur'),
-  r('GET', '/reconciliation', 'observateur'), r('POST', '/reconciliation/run', 'operateur'), r('POST', '/reconciliation/fix', 'operateur'),
-  r('GET', '/users', 'administrateur'), r('POST', '/users', 'administrateur'), r('PATCH', '/users/:id', 'administrateur'),
-  r('GET', '/audit', 'administrateur'), r('GET', '/audit/verify', 'administrateur'),
-  r('POST', '/simulator/faults', 'administrateur'), r('DELETE', '/simulator/faults/:id', 'administrateur'),
+  r('GET', '/health', 'public', 'Vivacité de l’API.'), r('GET', '/ready', 'public', 'Disponibilité de la base, du contrôleur et de l’agent.'),
+  r('GET', '/version', 'public', 'Nom et version de l’API.'),
+  r('GET', '/auth/csrf', 'public', 'Émet le jeton CSRF (cookie et corps).'),
+  r('POST', '/auth/login', 'public', 'Ouvre une session (cookie HttpOnly).', { succes: 200 }),
+  r('GET', '/auth/me', 'observateur', 'Compte connecté.', { passwordChangeAllowed: true }),
+  r('POST', '/auth/logout', 'observateur', 'Ferme la session et révoque les sessions du compte.', { passwordChangeAllowed: true, succes: 200 }),
+  r('POST', '/auth/change-password', 'observateur', 'Change le mot de passe.', { passwordChangeAllowed: true, succes: 200 }),
+  r('GET', '/topology', 'observateur', 'Schéma du réseau : état voulu, état observé et écarts.'),
+  ...machineRoutes('/topology/machines', false),
+  ...machineRoutes('/machines', true),
+  r('GET', '/flows', 'observateur', 'Règles de circulation voulues.'),
+  r('POST', '/flows/preview', 'operateur', 'Aperçu d’une règle : conflits et protection de la gestion (RG5).', { succes: 200 }),
+  r('GET', '/policies/templates', 'observateur', 'Catalogue des modèles de politiques.'),
+  r('POST', '/policies/preview', 'operateur', 'Aperçu d’un modèle de politique.', { succes: 200 }),
+  mutation('POST', '/policies/apply', 'operateur', 'Applique un modèle de politique (opération asynchrone).', { succes: 202 }),
+  r('GET', '/connectivity/probe', 'observateur', 'Sonde de connectivité entre deux machines.'),
+  r('GET', '/operations', 'operateur', 'Historique des opérations.'),
+  r('GET', '/operations/:id', 'operateur', 'Détail d’une opération.'),
+  r('GET', '/operations/:id/rollback-preview', 'operateur', 'Effet d’une annulation.'),
+  mutation('POST', '/operations/:id/rollback', 'operateur', 'Annule une opération (opération asynchrone).', { succes: 202 }),
+  r('GET', '/metrics', 'observateur', 'Résumé et historique du trafic (24 h).'),
+  r('GET', '/metrics/summary', 'observateur', 'Indicateurs courants.'),
+  r('GET', '/metrics/history', 'observateur', 'Historique des mesures sur une fenêtre.'),
+  r('GET', '/alerts', 'observateur', 'Alertes ouvertes ou résolues.'),
+  r('GET', '/reconciliation', 'observateur', 'Dernier rapport de comparaison voulu / réel.'),
+  r('POST', '/reconciliation/run', 'operateur', 'Compare immédiatement l’état voulu et l’état réel.', { succes: 202 }),
+  mutation('POST', '/reconciliation/fix', 'operateur', 'Corrige les écarts (opération asynchrone).', { succes: 202 }),
+  r('GET', '/users', 'administrateur', 'Liste des comptes.'),
+  mutation('POST', '/users', 'administrateur', 'Crée un compte (mot de passe initial affiché une fois).'),
+  mutation('PATCH', '/users/:id', 'administrateur', 'Modifie le rôle ou l’état d’un compte.'),
+  r('GET', '/audit', 'administrateur', 'Journal d’audit.'),
+  r('GET', '/audit/verify', 'administrateur', 'Vérifie la chaîne d’empreintes du journal.'),
+  mutation('POST', '/simulator/faults', 'administrateur', 'Injecte une panne (mode simulé uniquement).'),
+  mutation('DELETE', '/simulator/faults/:id', 'administrateur', 'Retire une panne simulée.', { succes: 204 }),
 ];
 
 export const roleLevel: Record<Role, number> = { observateur: 0, operateur: 1, administrateur: 2 };
@@ -43,13 +78,14 @@ export function findRoute(method: string, path: string): RouteSpec | undefined {
 }
 export function roleAllows(role: Role, access: Access): boolean { return access === 'public' || roleLevel[role] >= roleLevel[access]; }
 
-type RouterLike = { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> };
+type RouterLike = { stack: Array<{ route?: { path: string | string[]; methods: Record<string, boolean> } }> };
 /** Routes réellement déclarées dans un routeur Express, au format « MÉTHODE /chemin ». */
 export function expressRouteKeys(router: RouterLike): string[] {
   const keys: string[] = [];
   for (const layer of router.stack) {
     if (!layer.route) continue;
-    for (const method of Object.keys(layer.route.methods)) keys.push(routeKey(method, layer.route.path));
+    const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
+    for (const method of Object.keys(layer.route.methods)) for (const path of paths) keys.push(routeKey(method, path));
   }
   return keys.sort();
 }

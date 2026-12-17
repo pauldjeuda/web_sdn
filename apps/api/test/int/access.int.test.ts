@@ -43,7 +43,7 @@ describe('RG1/RG2 · matrice rôle × route', () => {
         if (allowed && SKIP_WHEN_ALLOWED.has(key)) continue;
         const reply = await users[role].client.request(spec.method, concrete(spec.path), { body: spec.method === 'GET' ? undefined : {} });
         if (allowed) expect([401, 403], `${role} → ${key}`).not.toContain(reply.status);
-        else { expect(reply.status, `${role} → ${key}`).toBe(403); expect(reply.json.code).toBe('FORBIDDEN_ROLE'); }
+        else { expect(reply.status, `${role} → ${key} ${JSON.stringify(reply.json)}`).toBe(403); expect(reply.json.code).toBe('FORBIDDEN_ROLE'); }
       }
     }
   });
