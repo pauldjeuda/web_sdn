@@ -94,7 +94,7 @@ services:
     env_file: .env
     environment:
       NODE_ENV: ${NODE_ENV:-development}
-      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+      APP_BASE_URL: ${APP_BASE_URL:-https://localhost:8443}
       API_PORT: 3000
       DB_HOST: mysql
       DB_PORT: 3306
@@ -106,7 +106,8 @@ services:
       REDIS_URL: redis://redis:6379
       JWT_PRIVATE_KEY_PATH: /run/keys/jwt.key
       JWT_PUBLIC_KEY_PATH: /run/keys/jwt.pub
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
       INFRA_MODE: ${INFRA_MODE:-simulated}
       CONTROLLER_URL: ${CONTROLLER_URL:-http://simulator:9000/controller}
       INFRA_URL: ${INFRA_URL:-http://simulator:9000/infra}
@@ -141,7 +142,10 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-    ports: ["8080:8080"]
+    ports: ["8080:8080", "8443:8443"]
+    volumes: ["./certs:/etc/nginx/certs:ro"]
+    environment:
+      PUBLIC_HTTPS_PORT: 8443
     depends_on:
       api: { condition: service_healthy }
     networks: [data]
