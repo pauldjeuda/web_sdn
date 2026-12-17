@@ -1,0 +1,25 @@
+.topology-editor { display: flex; flex-direction: column; gap: 12px; }
+.editor-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.editor-toolbar form { display: flex; align-items: end; gap: 8px; }
+.editor-toolbar label { display: grid; gap: 4px; font-size: 12px; }
+.editor-hint { color: var(--muted, #6b7280); font-size: 12px; max-width: 520px; }
+.editor-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
+.editor-canvas { position: relative; height: 560px; border: 1px solid var(--border, #d1d5db); border-radius: 14px; overflow: hidden; background: var(--surface, #fff); }
+.editor-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted, #6b7280); pointer-events: none; }
+.editor-side { border: 1px solid var(--border, #d1d5db); border-radius: 14px; padding: 14px; background: var(--surface, #fff); }
+.editor-side h3 { margin: 0 0 8px; font-size: 14px; }
+.side-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.flow-node { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 12px; min-width: 150px; border: 2px solid var(--border, #d1d5db); border-radius: 12px; background: var(--surface, #fff); font-size: 13px; }
+.flow-node small { display: block; color: var(--muted, #6b7280); font-size: 11px; }
+.flow-node.is-selected { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
+.flow-switch.state-actif, .flow-machine.state-demarree { border-color: var(--success, #15803d); }
+.flow-switch.state-deconnecte, .flow-switch.state-en_panne, .flow-machine.state-erreur { border-color: var(--danger, #b91c1c); }
+.flow-machine.state-arretee, .flow-machine.state-creee { border-style: dashed; }
+.flow-badge { position: absolute; top: -8px; right: -8px; width: 18px; height: 18px; border-radius: 9px; background: var(--warning, #b45309); color: #fff; font-size: 11px; display: grid; place-items: center; }
+.flow-icon { font-size: 18px; }
+.console-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: grid; place-items: center; z-index: 50; }
+.console-box { width: min(900px, 94vw); max-height: 90vh; overflow: auto; background: var(--surface, #fff); border-radius: 14px; padding: 16px; }
+.console-box header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.console-fake pre { background: #111827; color: #d1fae5; padding: 12px; border-radius: 8px; min-height: 160px; }
+.console-screen { height: 480px; background: #000; }
+@media (max-width: 900px) { .editor-body { grid-template-columns: 1fr; } }

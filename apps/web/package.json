@@ -3,11 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite --host 0.0.0.0", "build": "vite build", "e2e": "playwright test" },
-  "dependencies": {
-    "@fontsource-variable/dm-sans": "5.2.8", "@fontsource-variable/fraunces": "5.2.8",
-    "@fontsource-variable/jetbrains-mono": "5.2.8",
-    "react": "19.3.1", "react-dom": "19.3.1"
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "e2e": "playwright test"
   },
-  "devDependencies": { "@types/react": "19.2.2", "@types/react-dom": "19.2.2", "vite": "8.3.8" }
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "5.2.8",
+    "@fontsource-variable/fraunces": "5.2.8",
+    "@fontsource-variable/jetbrains-mono": "5.2.8",
+    "@novnc/novnc": "1.7.0",
+    "@xyflow/react": "13.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "vite": "8.3.8"
+  }
 }

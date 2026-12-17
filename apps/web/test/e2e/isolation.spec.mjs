@@ -79,7 +79,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(false);
 
   const topology = await requestJson(await page.request.get('/api/v1/topology'));
-  expect(topology.switches).toHaveLength(3);
+  expect(['s1', 's2', 's3'].every((nom) => topology.switches.some((item) => item.nom === nom))).toBe(true);
   expect(topology.machines.length).toBeGreaterThanOrEqual(6);
   let machineIndex = 7;
   while (topology.machines.some((machine) => machine.nom === `vm${machineIndex}`)) machineIndex += 1;
@@ -87,7 +87,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
 
   await page.getByRole('button', { name: /Machines/ }).click();
   await page.getByLabel('Nom', { exact: true }).fill(createdVmName);
-  await page.locator('#machine-creation select').selectOption(topology.switches[0].id);
+  await page.locator('#machine-creation select').selectOption(topology.switches.find((item) => item.nom === 's1').id);
   await page.getByRole('button', { name: 'Créer la machine' }).click();
 
   let created;

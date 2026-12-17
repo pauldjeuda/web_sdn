@@ -1,5 +1,7 @@
 # ADR-002 — CSP stricte et dessin de topologie provisoire
 
+> **Remplacé par [ADR-004](ADR-004-react-flow-csp.md)** (phase 3).
+
 ## Contexte
 
 Le document demande une CSP sans `unsafe-inline` et un canevas React Flow. React Flow positionne ses nœuds avec des styles calculés dans le DOM, incompatibles avec cette politique de style stricte.

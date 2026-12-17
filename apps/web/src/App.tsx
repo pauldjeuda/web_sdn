@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { api, csrf, send } from './http';
+import { TopologyEditor, type EditorTopology } from './TopologyEditor';
 
 type User = { id: string; nom: string; email: string; role: 'observateur' | 'operateur' | 'administrateur'; doit_changer_mot_de_passe: boolean };
 type Topology = { hotes: Array<{ id: string; nom: string; etat: string }>; switches: Array<{ id: string; nom: string; dpid: string; etat: string; nombre_regles: number }>; machines: Array<{ id: string; nom: string; switch_id?: string; ip: string; mac: string; etat: string }>; liens: Array<{ id: string; src?: { dpid: string }; dst?: { dpid: string }; etat: string; debit_mbps: number }> };
@@ -23,19 +25,7 @@ const fallbackTopology: Topology = {
   liens: [{ id: 'l1', etat: 'actif', debit_mbps: 14.2 }, { id: 'l2', etat: 'actif', debit_mbps: 8.4 }],
 };
 
-async function csrf(): Promise<string> {
-  const result = await fetch('/api/v1/auth/csrf', { credentials: 'include' }).then((r) => r.json()) as { csrfToken: string };
-  return result.csrfToken;
-}
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, { credentials: 'include', ...init, headers: { 'content-type': 'application/json', ...(init?.method && init.method !== 'GET' ? { 'Idempotency-Key': crypto.randomUUID() } : {}), ...init?.headers } });
-  if (!response.ok) { const failure = await response.json().catch(() => ({})) as { detail?: string; code?: string }; throw new Error(failure.detail ?? failure.code ?? (response.status === 401 ? 'SESSION_REQUIRED' : `HTTP_${response.status}`)); }
-  return await response.json() as T;
-}
-async function mutate<T>(path: string, body: unknown): Promise<T> {
-  const token = await csrf();
-  return api<T>(path, { method: 'POST', headers: { 'x-csrf-token': token, 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(body) });
-}
+async function mutate<T>(path: string, body: unknown): Promise<T> { return send<T>('POST', path, body); }
 function App(): React.JSX.Element {
   const [user, setUser] = useState<User | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
@@ -144,7 +134,7 @@ function App(): React.JSX.Element {
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb"><span>Réseau</span><b>›</b><strong>{navigation.find((item) => item.page === page)?.label ?? 'Profil'}</strong></div><div className="topbar-actions"><button className="search-shortcut" onClick={() => setShowCommand(true)}><span>⌕</span> Rechercher <kbd>⌘ K</kbd></button><span className="connection"><i className="live-dot" /> En direct</span><button className="icon-button" aria-label="Changer de thème" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '☾' : '☼'}</button><button className="avatar top-avatar" title={`${user.nom} · ${roleLabel}`}>{user.nom.slice(0, 1)}</button></div></header>
-      <section className="page-content"><PageContent page={page} topology={topology} summary={summary} role={user.role} name={user.nom} operations={operations} metricsHistory={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} onReconcile={onReconcile} onFixDrift={onFixDrift} onNavigate={setPage} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} onPreviewIsolation={onPreviewIsolation} onApplyIsolation={onApplyIsolation} onRollback={onRollback} /></section>
+      <section className="page-content"><PageContent onTopologyChanged={() => void api<Topology>('/topology').then(setTopology).catch(() => undefined)} page={page} topology={topology} summary={summary} role={user.role} name={user.nom} operations={operations} metricsHistory={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} onReconcile={onReconcile} onFixDrift={onFixDrift} onNavigate={setPage} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} onPreviewIsolation={onPreviewIsolation} onApplyIsolation={onApplyIsolation} onRollback={onRollback} /></section>
     </main>
     {showCommand && <div className="command-overlay" role="presentation" onClick={() => setShowCommand(false)}><div className="command-box" role="dialog" aria-modal="true" aria-label="Palette de commandes" onClick={(event) => event.stopPropagation()}><div className="command-search">⌕<input autoFocus placeholder="Aller à une page ou une action…" /></div>{permitted.map((item) => <button key={item.page} onClick={() => { setPage(item.page); setShowCommand(false); }}><span>{item.icon}</span>{item.label}<kbd>Entrée</kbd></button>)}<div className="command-footer">↑ ↓ naviguer <span>ESC fermer</span></div></div></div>}
   </div>;
@@ -162,9 +152,9 @@ function ChangePassword({ user, onDone }: { user: User; onDone: (user: User) => 
   return <main className="password-gate"><div className="login-card"><span className="eyebrow">PREMIÈRE CONNEXION</span><h2>Choisissez un nouveau mot de passe.</h2><p>Votre compte {user.email} utilise un mot de passe temporaire.</p><form onSubmit={(event) => void submit(event)}><label>Mot de passe actuel<input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></label><label>Nouveau mot de passe<input type="password" minLength={12} value={next} onChange={(e) => setNext(e.target.value)} required /></label>{error && <div className="form-error">{error}</div>}<button className="primary-button">Enregistrer le nouveau mot de passe</button></form></div></main>;
 }
 
-function PageContent({ page, topology, summary, role, name, operations, metricsHistory, alerts, reconciliation, realtime, onReconcile, onFixDrift, onNavigate, onCreateMachine, onMachineState, onProbe, onPreviewIsolation, onApplyIsolation, onRollback }: { page: Page; topology: Topology; summary: Summary; role: User['role']; name: string; operations: Operation[]; metricsHistory: MetricSample[]; alerts: Alert[]; reconciliation: ReconciliationReport | null; realtime: boolean; onReconcile: () => Promise<ReconciliationReport>; onFixDrift: () => Promise<void>; onNavigate: (page: Page) => void; onCreateMachine: (input: MachineInput) => Promise<void>; onMachineState: (id: string, action: 'start' | 'stop') => Promise<void>; onProbe: (src: string, dst: string) => Promise<{ allowed: boolean; reason?: string }>; onPreviewIsolation: (id: string) => Promise<{ impact: Array<{ src: string; dst: string; avant: boolean; apres: boolean }>; violations: Array<{ code: string; rules: string[] }> }>; onApplyIsolation: (id: string) => Promise<void>; onRollback: (id: string) => Promise<void> }): React.JSX.Element {
+function PageContent({ page, onTopologyChanged, topology, summary, role, name, operations, metricsHistory, alerts, reconciliation, realtime, onReconcile, onFixDrift, onNavigate, onCreateMachine, onMachineState, onProbe, onPreviewIsolation, onApplyIsolation, onRollback }: { onTopologyChanged: () => void; page: Page; topology: Topology; summary: Summary; role: User['role']; name: string; operations: Operation[]; metricsHistory: MetricSample[]; alerts: Alert[]; reconciliation: ReconciliationReport | null; realtime: boolean; onReconcile: () => Promise<ReconciliationReport>; onFixDrift: () => Promise<void>; onNavigate: (page: Page) => void; onCreateMachine: (input: MachineInput) => Promise<void>; onMachineState: (id: string, action: 'start' | 'stop') => Promise<void>; onProbe: (src: string, dst: string) => Promise<{ allowed: boolean; reason?: string }>; onPreviewIsolation: (id: string) => Promise<{ impact: Array<{ src: string; dst: string; avant: boolean; apres: boolean }>; violations: Array<{ code: string; rules: string[] }> }>; onApplyIsolation: (id: string) => Promise<void>; onRollback: (id: string) => Promise<void> }): React.JSX.Element {
   if (page === 'dashboard') return <Dashboard topology={topology} summary={summary} metrics={metricsHistory} role={role} name={name} onNavigate={onNavigate} />;
-  if (page === 'topology') return <TopologyPage topology={topology} role={role} onCreateMachine={onCreateMachine} />;
+  if (page === 'topology') return <TopologyPage topology={topology} role={role} onCreateMachine={onCreateMachine} onChanged={onTopologyChanged} />;
   if (page === 'machines') return <MachinesPage topology={topology} role={role} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} />;
   if (page === 'policies') return <PoliciesPage topology={topology} role={role} onPreview={onPreviewIsolation} onApply={onApplyIsolation} />;
   if (page === 'operations') return <OperationsPage operations={operations} onRollback={onRollback} />;
@@ -245,9 +235,10 @@ function MiniTopology({ topology }: { topology: Topology }): React.JSX.Element {
     })}
   </svg></div>;
 }
-function TopologyPage({ topology, role, onCreateMachine }: { topology: Topology; role: User['role']; onCreateMachine: (input: MachineInput) => Promise<void> }): React.JSX.Element {
-  const canEdit = role !== 'observateur';
-  return <><PageHeading eyebrow="VOTRE RÉSEAU · ÉTAT EN DIRECT" title="Topologie" description="Le plan de votre réseau, tel qu’il existe sur le terrain." action={<div className="heading-actions">{canEdit && <button className="primary-button" onClick={() => document.getElementById('machine-creation')?.scrollIntoView({ behavior: 'smooth' })}>＋ Ajouter une machine</button>}</div>} /><div className="topology-toolbar"><div className="topology-breadcrumb"><span>hote-sim-01</span><b>/</b><strong>br-int</strong></div><div><span className="toolbar-stat"><i className="status-dot"/> {topology.switches.length} switchs</span><span className="toolbar-stat"><i className="vm-status-dot"/> {topology.machines.length} machines</span><span className="toolbar-divider"/><span className="toolbar-stat">État voulu ↔ réel</span></div></div><div className="topology-canvas"><MiniTopology topology={topology}/><div className="canvas-legend"><span><i className="status-dot"/> Actif</span><span><i className="legend-line"/> Lien actif</span><span><i className="legend-hatched"/> Écart de synchronisation</span></div><div className="canvas-scale">−　100%　＋</div></div><div className="topology-footnote"><span>État voulu <b>↔</b> état réel</span><span>Rafraîchissement · 2 secondes</span></div><MachineCreation topology={topology} onCreate={onCreateMachine} /></>;
+function TopologyPage({ topology, role, onCreateMachine, onChanged }: { topology: Topology; role: User['role']; onCreateMachine: (input: MachineInput) => Promise<void>; onChanged: () => void }): React.JSX.Element {
+  return <><PageHeading eyebrow="VOTRE RÉSEAU · ÉTAT EN DIRECT" title="Topologie" description="Le plan de votre réseau, tel qu’il existe sur le terrain. Les positions sont enregistrées." />
+    <TopologyEditor topology={topology as unknown as EditorTopology} role={role} onChanged={onChanged} />
+    {role !== 'observateur' && <MachineCreation topology={topology} onCreate={onCreateMachine} />}</>;
 }
 function MachinesPage({ topology, role, onCreateMachine, onMachineState, onProbe }: { topology: Topology; role: User['role']; onCreateMachine: (input: MachineInput) => Promise<void>; onMachineState: (id: string, action: 'start' | 'stop') => Promise<void>; onProbe: (src: string, dst: string) => Promise<{ allowed: boolean; reason?: string }> }): React.JSX.Element {
   const [feedback, setFeedback] = useState('');
