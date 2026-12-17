@@ -30,3 +30,15 @@
 La plateforme n’atteint pas encore la définition de « terminé » du prompt. Les détails sont dans [`traceability.md`](traceability.md) et [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). En particulier, restent à compléter : la matrice complète des routes et tests de sécurité, les workflows CRUD de topologie et de règles, les autres modèles de politiques, la correction des écarts switch/lien, les métriques détaillées par port/lien, l’ensemble des alertes prescrites, les tests de contrat exhaustifs, ainsi que les tests de performance et de couverture.
 
 Les composants libvirt/OVS/Ryu n’ont pas été validés sur un hôte réel. Ne pas basculer `INFRA_MODE=real` avant les vérifications du runbook.
+
+## 17 décembre 2026 — Phase 0 (base saine)
+
+Voir [`phases/00.md`](phases/00.md). e2e vert sur pile native après correction du simulateur ; `npm audit` à 0 ; cahiers extraits dans `docs/cahiers/`. Docker non revérifié dans cet environnement (proxy TLS).
+
+## 17 décembre 2026 — Phase 1 (sécurité)
+
+Voir [`phases/01.md`](phases/01.md). Registre de routes et matrice rôle × route, verrouillage, limitation de débit, RG5, HTTPS/HSTS, 43 tests d'intégration verts sur pile native, e2e vert en HTTPS.
+
+## 17 décembre 2026 — Phase 2 (alignement sur le cahier)
+
+Voir [`phases/02.md`](phases/02.md). Machine d'états des opérations, verrous Redis sûrs, Idempotency-Key uniforme, alertes persistantes, rétention 24 h, routes du cahier avec alias, contrat OpenAPI généré. 62 tests d'intégration, 26 tests unitaires et e2e verts sur pile native.

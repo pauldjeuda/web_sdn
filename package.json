@@ -18,10 +18,12 @@
     "seed:demo": "tsx scripts/seed-demo.ts",
     "e2e": "node scripts/e2e-runner.mjs",
     "lint": "eslint . --max-warnings 0",
+    "openapi": "tsx scripts/gen-openapi.ts",
     "typecheck": "tsc -b",
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm test",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "test:int": "vitest run --config vitest.int.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.0",
@@ -32,7 +34,8 @@
     "prettier": "3.6.2",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "yaml": "2.9.1"
   },
   "allowScripts": {
     "esbuild@0.25.12": true,
@@ -41,6 +44,7 @@
   },
   "overrides": {
     "minimatch": "^11.0.1",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "semver": "7.8.6"
   }
 }

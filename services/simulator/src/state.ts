@@ -60,3 +60,20 @@ export function addFault(state: SimulatorState, kind: string, params: Record<str
   if (kind === 'vm_crash') { const vm = state.vms.get(String(params.vm ?? '')); if (vm) vm.state = 'shutoff'; }
   return fault;
 }
+
+export type ObservedLink = { src: { dpid: string; port_no: number }; dst: { dpid: string; port_no: number }; state: 'up' | 'down' };
+/** Liens inter-switchs observés : une entrée par paire de ports « patch » appairés (le nom de port le plus petit sert d’ancre). */
+export function listLinks(state: SimulatorState): ObservedLink[] {
+  const links: ObservedLink[] = [];
+  for (const bridge of state.bridges.values()) {
+    for (const port of bridge.ports) {
+      if (port.type !== 'patch' || !port.peer || !(port.name < port.peer)) continue;
+      const peerBridge = [...state.bridges.values()].find((item) => item.ports.some((candidate) => candidate.name === port.peer));
+      const peerPort = peerBridge?.ports.find((candidate) => candidate.name === port.peer);
+      if (peerBridge && peerPort) {
+        links.push({ src: { dpid: bridge.dpid, port_no: port.port_no }, dst: { dpid: peerBridge.dpid, port_no: peerPort.port_no }, state: port.state === 'up' && peerPort.state === 'up' ? 'up' : 'down' });
+      }
+    }
+  }
+  return links;
+}

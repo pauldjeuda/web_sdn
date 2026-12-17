@@ -14,6 +14,7 @@ COPY tsconfig.base.json tsconfig.json ./
 RUN npm run build --workspace=@sdn/web
 
 FROM nginxinc/nginx-unprivileged:1.29.3-alpine
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY apps/web/nginx.conf.template /etc/nginx/templates/default.conf.template
+ENV PUBLIC_HTTPS_PORT=8443 NGINX_ENVSUBST_FILTER=^PUBLIC_
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
-EXPOSE 8080
+EXPOSE 8080 8443

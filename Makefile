@@ -2,6 +2,7 @@
 up:
 	node scripts/bootstrap-env.mjs
 	node scripts/gen-keys.mjs
+	scripts/gen-local-cert.sh
 	docker compose up --build -d
 down:
 	docker compose down

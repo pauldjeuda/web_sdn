@@ -10,7 +10,7 @@ const db = new Sequelize(process.env.DB_NAME ?? 'sdn', process.env.DB_MIGRATOR_U
 async function grantRuntimePrivileges(): Promise<void> {
   const database = process.env.DB_NAME ?? 'sdn'; const appUser = process.env.DB_APP_USER ?? 'sdn_app';
   if (!/^[A-Za-z0-9_]+$/.test(database) || !/^[A-Za-z0-9_]+$/.test(appUser)) throw new Error('Database and user names must be alphanumeric/underscore.');
-  const tables = ['utilisateurs', 'hotes', 'switches', 'machines', 'liens', 'regles_flux', 'modeles_politiques', 'operations'];
+  const tables = ['utilisateurs', 'hotes', 'switches', 'machines', 'liens', 'regles_flux', 'modeles_politiques', 'operations', 'alertes'];
   for (const table of tables) await db.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${database}\`.\`${table}\` TO '${appUser}'@'%'`);
   // InnoDB requires UPDATE privilege for SELECT ... FOR UPDATE. Triggers keep the audit rows immutable.
   await db.query(`GRANT SELECT, INSERT, UPDATE ON \`${database}\`.journal_audit TO '${appUser}'@'%'`);
@@ -26,10 +26,24 @@ async function applySchema(): Promise<void> {
   await grantRuntimePrivileges();
 }
 
+async function createAlertsTable(): Promise<void> {
+  // Une seule alerte ouverte par clé : `cle_ouverte` n'est renseignée que pour les alertes ouvertes (NULL ignoré par l'unicité).
+  await db.query(`CREATE TABLE IF NOT EXISTS alertes (
+    id CHAR(36) PRIMARY KEY, cle VARCHAR(120) NOT NULL, code VARCHAR(40) NOT NULL,
+    gravite ENUM('avertissement','critique') NOT NULL, cible_type VARCHAR(40) NOT NULL, cible_id VARCHAR(64) NOT NULL,
+    message VARCHAR(500) NOT NULL, statut ENUM('ouverte','resolue') NOT NULL DEFAULT 'ouverte',
+    ouverte_le DATETIME(3) NOT NULL, resolue_le DATETIME(3) NULL,
+    cle_ouverte VARCHAR(120) GENERATED ALWAYS AS (IF(statut='ouverte', cle, NULL)) STORED,
+    UNIQUE KEY uq_alerte_ouverte(cle_ouverte), KEY ix_alerte_statut(statut,ouverte_le), KEY ix_alerte_code(code)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+  await grantRuntimePrivileges();
+}
+
 const umzug = new Umzug({
   migrations: [
     { name: '001-core-schema', up: applySchema },
     { name: '002-audit-lock-privilege', up: grantRuntimePrivileges },
+    { name: '003-alertes', up: createAlertsTable },
   ],
   context: db,
   storage: new SequelizeStorage({ sequelize: db }),

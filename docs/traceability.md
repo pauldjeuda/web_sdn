@@ -1,11 +1,11 @@
 # Traçabilité
 
-État au 11 novembre 2026. « Partiel » signifie que le socle ou un parcours représentatif existe, sans couvrir toute l’exigence du prompt.
+État au 17 décembre 2026 (mis à jour en phase 1 pour BF1, BF2, RG1, RG2, RG5, RG6). « Partiel » signifie que le socle ou un parcours représentatif existe, sans couvrir toute l’exigence du prompt.
 
 | Exigence | Fichiers principaux | État et vérification |
 |---|---|---|
-| BF1 Authentification | `apps/api/src/app.ts`, `apps/api/src/db.ts` | Partiel : JWT RS256, argon2id, cookies, CSRF, changement de mot de passe et limitation de connexion. Matrice complète de sécurité et renouvellement de session à faire. |
-| BF2 Rôles | `apps/api/src/app.ts`, `apps/web/src/App.tsx` | Partiel : contrôle hiérarchique, gestion de comptes et protection du dernier administrateur ; tests rôle × route à faire. |
+| BF1 Authentification | `apps/api/src/app.ts`, `apps/api/src/access.ts`, `apps/api/src/ratelimit.ts` | Fait côté API (phase 1) : JWT RS256, argon2id, cookies, CSRF, verrouillage avant mot de passe, limitation par IP/compte, révocation de session. Tests : `auth.int.test.ts`. Renouvellement glissant de session non fait. |
+| BF2 Rôles | `apps/api/src/access.ts`, `apps/web/src/App.tsx` | Fait côté API (phase 1) : registre unique, matrice rôle × route testée (`access.int.test.ts`). Masquage des actions par rôle dans l'interface non testé (phase 11). |
 | BF3 Topologie | `apps/api/src/app.ts`, `services/simulator/src/server.ts` | Partiel : lecture comparant état voulu et observé. CRUD complet des hôtes, switches et liens à faire. |
 | BF4 Visualisation en direct | `apps/web/src/App.tsx`, `apps/api/src/server.ts`, `apps/api/src/events.ts` | Partiel : SVG local, rafraîchissement périodique et événements WebSocket authentifiés pour métriques, alertes, topologie et opérations. React Flow et édition du graphe restent à faire. |
 | BF5 Machines | `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `services/simulator/src/server.ts` | Partiel : création, démarrage, arrêt et probe simulés ; la console retourne 409 en mode simulé. Console noVNC réelle et scénarios d’erreur supplémentaires à faire. |
@@ -17,12 +17,14 @@
 | BF11 Audit | `apps/api/src/audit.ts`, `apps/api/src/migrate.ts`, `docker/mysql/001-schema.sql` | Partiel : journal append-only, déclencheurs, privilèges MySQL et vérification de chaîne ; tests de sécurité de modification et de falsification à faire. Parcours E2E de vérification réussi. |
 | BF12 Resynchronisation | `apps/api/src/reconciliation.ts`, `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `apps/web/src/App.tsx` | Partiel : comparaison périodique et manuelle, rapport Redis, marquage des écarts, alerte `DRIFT_DETECTED`, réparation des machines/flux gérés et remise des flux après redémarrage contrôleur. Correction des switches/liens, détection de reconnexion par switch et tests de pannes supplémentaires à faire. |
 | CU1–CU9 | `apps/web/src/App.tsx`, `apps/api/src/app.ts` | Partiel : certaines pages et le parcours E2E machine/isolation/annulation sont fonctionnels ; tous les parcours utilisateur du prompt ne sont pas couverts. |
-| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | Partiel : authentification, rôles, idempotence, verrous, compensation, protection de gestion et audit implémentés par endroits ; réconciliation et un test nommé pour chaque règle restent à faire. |
+| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/access.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | RG1 : testée (phase 1). RG2 : testée (phase 1). RG5 : testée (phase 1, `RG5 …`). RG6 : refus d'accès et échecs de connexion journalisés ; falsification à tester (phase 8). RG3, RG4, RG7, RG8 : implémentées par endroits, tests nommés à venir (phases 2, 6, 9). |
 | BNF sécurité, performance, fiabilité, utilisabilité | configuration, Compose, API, UI et scripts | Partiel : secrets locaux ignorés par Git, images Node non-root et plusieurs protections applicatives ; audits complets, mesure p95 < 5 s, charge, accessibilité et couverture ≥ 80 % à faire. |
 
 ## Vérifications présentes
 
-- `packages/netmodel/test` : Vitest (5 tests unitaires).
+- `packages/netmodel/test` : Vitest (11 tests unitaires dont 6 `RG5 …`) ; `services/simulator/test` (2) ; `apps/api/test/env-example.test.ts` (3, cohérence `.env.example`/`config.ts`).
+- `npm run test:int` : 62 tests d'intégration contre une pile démarrée (pile native, HTTPS) : sécurité (phase 1) et cycle de vie des opérations, verrous, idempotence, alertes, alias (phase 2).
+- `apps/api/test/operation-states.test.ts` (machine d'états RG7/RG8) et `apps/api/test/openapi.test.ts` (registre ↔ OpenAPI ↔ simulateur, `docs/api.md` généré).
 - `apps/web/test/e2e/isolation.spec.mjs` : un parcours Playwright sur Compose simulé, incluant métriques, WebSocket, ouverture/résolution d’alerte, succès, retour arrière et compensation.
 - `npm run check` : lint, typecheck et Vitest.
 - `npm run e2e` : 1 test Playwright réussi.
@@ -31,3 +33,16 @@
 - Les suites Python ont été exécutées dans un venv Python 3.14 ; les versions cibles déclarées (agent 3.12, Ryu 3.9–3.10) restent à vérifier.
 
 La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). Les composants agent/Ryu et les opérations sur KVM/OVS sont explicitement non validés en environnement réel.
+
+## Phase 2 — alignement sur le cahier de conception
+
+| Exigence | Réalisation | Tests |
+|---|---|---|
+| Routes du cahier (`/topology/machines`, `/metrics`, `/alerts?statut=`) | `access.ts` (registre), alias obsolètes `/machines…` avec en-têtes `Deprecation`/`Link` (supprimés en phase 11) | `contrat.int.test.ts` |
+| Idempotency-Key uniforme (mutations) | middleware `applyIdempotency` : rejeu, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_IN_PROGRESS`, secrets masqués | `contrat.int.test.ts` |
+| Machine d'états des opérations (cahier §6.6) | `operation-states.ts`, `worker.ts` (`runOperation`) | `operation-states.test.ts`, `operations.int.test.ts` |
+| RG7 retour arrière | échec → `retour_arriere` → `annulee`, ou `echec` si impossible | `operations.int.test.ts` (`RG7 …`) |
+| RG8 verrou par élément | `locks.ts` (Lua compare-and-delete/renouvellement), `TARGET_BUSY` 409 (API) et `refusee` (worker) | `locks.int.test.ts`, `operations.int.test.ts` (`RG8 …`) |
+| Alertes persistantes (CU3) | table `alertes` (migration 003), `alerts.ts` | `contrat.int.test.ts` |
+| Rétention des métriques 24 h | `monitoring.ts`, `GET /metrics` | e2e, `contrat.int.test.ts` |
+| Contrat OpenAPI unique | `scripts/gen-openapi.ts` → `api.yaml` + `docs/api.md` ; `controller.yaml`/`infra.yaml` complétés | `openapi.test.ts` |

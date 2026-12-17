@@ -22,7 +22,7 @@
     "mysql2": "3.24.6",
     "sequelize": "6.37.8",
     "umzug": "3.8.2",
-    "ws": "^8.22.2",
+    "ws": "8.23.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
