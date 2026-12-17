@@ -25,6 +25,7 @@ function maybeFail(req: Request, res: Response): boolean {
   const lastPathPart = req.path.split('/').filter(Boolean).at(-1);
   const operationTargetMatches = (target: unknown): boolean => target === undefined || String(target) === lastPathPart || String(target) === req.path ||
     (target === 'putFlow' && req.method === 'PUT' && req.path.includes('/flows/')) ||
+    (target === 'deleteFlow' && req.method === 'DELETE' && req.path.includes('/flows/')) ||
     (target === 'startVm' && req.method === 'POST' && req.path.endsWith('/start'));
   const nextFailure = state.faults.find((fault) => fault.kind === 'fail_next' && fault.remaining !== undefined && fault.remaining > 0 && operationTargetMatches(fault.params.target));
   if (nextFailure) { nextFailure.remaining = (nextFailure.remaining ?? 1) - 1; res.status(500).json({ code: 'SIMULATED_FAILURE', detail: 'Panne injectée.' }); return true; }
