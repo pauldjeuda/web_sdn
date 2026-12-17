@@ -2,7 +2,7 @@
 # Pile native SANS Docker (développement et recette dans un environnement sans démon Docker).
 # Démarre MySQL, Redis, simulateur, API, worker et Nginx (page statique + proxy) depuis le dépôt.
 # Prérequis : mysqld, redis-server, nginx, node, .env et keys/ (voir `node scripts/bootstrap-env.mjs`
-# et `node scripts/gen-keys.mjs`). Usage : scripts/native-stack.sh start|stop|status
+# et `node scripts/gen-keys.mjs`). Usage : scripts/native-stack.sh start|stop|restart-app|status
 # NON VALIDÉ EN ENVIRONNEMENT RÉEL : MySQL local peut être 8.0 alors que la cible est 8.4.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,13 +15,33 @@ load_env() { set -a; # shellcheck disable=SC1091
   export DB_HOST=127.0.0.1 REDIS_URL=redis://127.0.0.1:6379 \
     CONTROLLER_URL=http://127.0.0.1:9000/controller INFRA_URL=http://127.0.0.1:9000/infra \
     JWT_PRIVATE_KEY_PATH="$ROOT/keys/jwt.key" JWT_PUBLIC_KEY_PATH="$ROOT/keys/jwt.pub" \
-    APP_BASE_URL="${APP_BASE_URL:-http://localhost:8080}"; }
+    APP_BASE_URL="https://localhost:8443" COOKIE_SECURE=true \
+    TRUST_PROXY_HOPS="${TRUST_PROXY_HOPS:-1}" RATE_LIMIT_LOGIN_IP_MAX="${RATE_LIMIT_LOGIN_IP_MAX:-1000}"; }
 
 spawn() { local name="$1"; shift
   (cd "$ROOT/${WORKDIR:-.}" && nohup "$@" >"$RUN/logs/$name.log" 2>&1 & echo $! >"$RUN/$name.pid"); }
 
 wait_port() { for _ in $(seq 1 60); do (echo >"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 1; done
   echo "Port $1 indisponible" >&2; return 1; }
+
+start_web() {
+  [ -f "$RUN/nginx.pid" ] && kill "$(cat "$RUN/nginx.pid")" 2>/dev/null && sleep 1 || true
+  (cd "$ROOT" && npm run build --workspace=@sdn/web >"$RUN/logs/web-build.log" 2>&1)
+  "$ROOT/scripts/gen-local-cert.sh" --dir "$RUN/certs" >/dev/null
+  sed -e "s#resolver .*##" -e "s#set \$api_server .*#set \$api_server http://127.0.0.1:3000;#" \
+      -e "s#/usr/share/nginx/html#$ROOT/apps/web/dist#" -e "s#/etc/nginx/certs#$RUN/certs#" \
+      -e 's#\${PUBLIC_HTTPS_PORT}#8443#' "$ROOT/apps/web/nginx.conf.template" >"$RUN/nginx/site.conf"
+  cat >"$RUN/nginx/nginx.conf" <<NGX
+pid $RUN/nginx.pid; error_log $RUN/logs/nginx-error.log; daemon on;
+events {}
+http { include /etc/nginx/mime.types; access_log $RUN/logs/nginx-access.log;
+  client_body_temp_path $RUN/nginx/body; proxy_temp_path $RUN/nginx/proxy; fastcgi_temp_path $RUN/nginx/fc;
+  uwsgi_temp_path $RUN/nginx/uw; scgi_temp_path $RUN/nginx/sc;
+  include $RUN/nginx/site.conf; }
+NGX
+  nginx -c "$RUN/nginx/nginx.conf" >/dev/null 2>&1 </dev/null
+  wait_port 8443
+}
 
 start() {
   load_env
@@ -47,20 +67,9 @@ SQL
   WORKDIR=. API_PORT=3000 spawn api npm run start --workspace=@sdn/api
   WORKDIR=. spawn worker npm run worker --workspace=@sdn/api
   wait_port 3000
-  (cd "$ROOT" && npm run build --workspace=@sdn/web >"$RUN/logs/web-build.log" 2>&1)
-  sed -e "s#resolver .*##" -e "s#set \$api_server .*#set \$api_server http://127.0.0.1:3000;#" \
-      -e "s#/usr/share/nginx/html#$ROOT/apps/web/dist#" "$ROOT/apps/web/nginx.conf" >"$RUN/nginx/site.conf"
-  cat >"$RUN/nginx/nginx.conf" <<NGX
-pid $RUN/nginx.pid; error_log $RUN/logs/nginx-error.log; daemon on;
-events {}
-http { include /etc/nginx/mime.types; access_log $RUN/logs/nginx-access.log;
-  client_body_temp_path $RUN/nginx/body; proxy_temp_path $RUN/nginx/proxy; fastcgi_temp_path $RUN/nginx/fc;
-  uwsgi_temp_path $RUN/nginx/uw; scgi_temp_path $RUN/nginx/sc;
-  include $RUN/nginx/site.conf; }
-NGX
-  nginx -c "$RUN/nginx/nginx.conf" >/dev/null 2>&1 </dev/null
-  wait_port 8080
-  echo "Pile native démarrée : http://localhost:8080 (journaux : $RUN/logs)"
+  start_web
+  wait_port 8443
+  echo "Pile native démarrée : https://localhost:8443 (HTTP :8080 redirige ; CA : $RUN/certs/ca.crt) (journaux : $RUN/logs)"
 }
 
 stop() {
@@ -70,7 +79,26 @@ stop() {
   done
 }
 
+kill_port() { for pid in $(ss -ltnp 2>/dev/null | grep ":$1 " | grep -o 'pid=[0-9]*' | cut -d= -f2); do kill "$pid" 2>/dev/null || true; done; }
+
+# Reconstruit puis relance uniquement simulateur, API, worker et page web (MySQL et Redis restent en place).
+restart_app() {
+  load_env
+  (cd "$ROOT" && npm run build >"$RUN/logs/build.log" 2>&1)
+  kill_port 3000; kill_port 9000
+  [ -f "$RUN/worker.pid" ] && kill "$(cat "$RUN/worker.pid")" 2>/dev/null || true
+  pkill -f "node dist/worker.js" 2>/dev/null || true
+  sleep 2
+  WORKDIR=. SIMULATOR_PORT=9000 spawn simulator npm run start --workspace=@sdn/simulator
+  wait_port 9000
+  WORKDIR=. API_PORT=3000 spawn api npm run start --workspace=@sdn/api
+  WORKDIR=. spawn worker npm run worker --workspace=@sdn/api
+  wait_port 3000
+  start_web
+  echo "Application relancée."
+}
+
 status() { for n in mysql redis simulator api worker; do
   if [ -f "$RUN/$n.pid" ] && kill -0 "$(cat "$RUN/$n.pid")" 2>/dev/null; then echo "$n : en cours"; else echo "$n : arrêté"; fi; done; }
 
-case "$cmd" in start) start;; stop) stop;; status) status;; *) echo "Usage : $0 start|stop|status" >&2; exit 2;; esac
+case "$cmd" in start) start;; restart-app) restart_app;; stop) stop;; status) status;; *) echo "Usage : $0 start|stop|restart-app|status" >&2; exit 2;; esac
