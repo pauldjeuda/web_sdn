@@ -44,7 +44,9 @@ export function FlowsPage({ machines, switches, role }: { machines: Machine[]; s
 
   const load = useCallback(async () => { const result = await api<{ items: Flow[] }>('/flows'); setFlows(result.items); }, []);
   useEffect(() => { void load().catch(() => setMessage({ kind: 'error', text: 'Impossible de charger les règles.' })); }, [load]);
-  useEffect(() => { if (!switchId && switches[0]) setSwitchId(switches[0].id); }, [switches, switchId]);
+  // Le switch choisi doit toujours exister dans la topologie courante (elle peut être rechargée après le premier affichage).
+  useEffect(() => { if (switches[0] && !switches.some((s) => s.id === switchId)) setSwitchId(switches[0].id); }, [switches, switchId]);
+  useEffect(() => { if (src !== ANY && !machines.some((m) => m.id === src)) setSrc(ANY); if (dst !== ANY && !machines.some((m) => m.id === dst)) setDst(ANY); }, [machines, src, dst]);
 
   const rule = useMemo(() => {
     const criteres: Record<string, unknown> = {};
