@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { createState, addFault, nextPort, type SimulatorState } from './state.js';
+import { createState, addFault, nextPort, listLinks, type SimulatorState } from './state.js';
 import { evaluatePath, type NetworkModel } from '@sdn/netmodel';
 import type { ObservedFlow } from '@sdn/shared';
 
@@ -39,15 +39,7 @@ app.use('/infra', authorizeFaults);
 app.get('/health', (_req, res) => res.json({ status: 'ok', version: '0.1.0' }));
 app.get('/controller/health', (_req, res) => res.json({ status: 'ok', version: '0.1.0', started_at: state.startedAt, openflow: '1.3' }));
 app.get('/controller/switches', (_req, res) => res.json([...state.bridges.values()].map((bridge) => ({ dpid: bridge.dpid, connected: bridge.connected, connected_at: bridge.connected_at, ports: bridge.ports.map(({ port_no, name, mac, state: portState }) => ({ port_no, name, mac, state: portState })) }))));
-app.get('/controller/links', (_req, res) => {
-  const links: unknown[] = [];
-  for (const bridge of state.bridges.values()) for (const port of bridge.ports) if (port.type === 'patch' && port.peer && bridge.name < port.peer) {
-    const peerBridge = [...state.bridges.values()].find((item) => item.ports.some((candidate) => candidate.name === port.peer));
-    const peerPort = peerBridge?.ports.find((candidate) => candidate.name === port.peer);
-    if (peerBridge && peerPort) links.push({ src: { dpid: bridge.dpid, port_no: port.port_no }, dst: { dpid: peerBridge.dpid, port_no: peerPort.port_no }, state: port.state === 'up' && peerPort.state === 'up' ? 'up' : 'down' });
-  }
-  res.json(links);
-});
+app.get('/controller/links', (_req, res) => { res.json(listLinks(state)); });
 app.get('/controller/switches/:dpid/flows', (req, res) => {
   const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid);
   if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' });
