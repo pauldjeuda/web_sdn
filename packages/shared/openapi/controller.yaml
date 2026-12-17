@@ -44,6 +44,25 @@ paths:
     get:
       responses:
         '200': { description: Port counters }
+  /switches/{dpid}/meters/{meterId}:
+    put:
+      parameters:
+        - { in: path, name: dpid, required: true, schema: { type: string } }
+        - { in: path, name: meterId, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [rate_kbps, burst_kb], properties: { rate_kbps: { type: integer }, burst_kb: { type: integer } } }
+      responses:
+        '200': { description: Meter installed }
+        '404': { description: Switch unavailable }
+    delete:
+      parameters:
+        - { in: path, name: dpid, required: true, schema: { type: string } }
+        - { in: path, name: meterId, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Meter deleted idempotently }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }

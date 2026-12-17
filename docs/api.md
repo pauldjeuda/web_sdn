@@ -1,30 +1,60 @@
-# API
+# API REST — référence des routes
 
-Préfixe HTTP : `/api/v1`. Les réponses sont JSON. Les mutations authentifiées exigent les cookies `sdn_session` et `sdn_csrf`, ainsi que l’en-tête `X-CSRF-Token`. Les routes HTTP authentifiées utilisent le rôle du compte courant; les événements temps réel appliquent aussi le rôle minimum associé à chaque type d’événement.
+> Fichier **généré** par `npm run openapi` à partir de `apps/api/src/access.ts` (registre unique des routes). Ne pas modifier à la main.
+> Contrat OpenAPI : `packages/shared/openapi/api.yaml` (API), `controller.yaml` et `infra.yaml` (adaptateurs partagés par le simulateur et le mode réel).
 
-## Routes principales
+## Conventions
 
-- Authentification : `GET /auth/csrf`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/change-password`.
-- Réseau : `GET /topology`, `GET /flows`, `GET /policies/templates`.
-- Supervision : `GET /metrics/summary`, `GET /metrics/history?minutes=60`, `GET /alerts`, `GET /reconciliation`, `POST /reconciliation/run`, `POST /reconciliation/fix`.
-- Opérations : `GET /operations` et les routes de création, annulation et retour arrière de l’API (la spécification OpenAPI ne les décrit pas encore toutes).
-- Santé : `GET /health`, `GET /ready`, `GET /version`.
+- Base : `/api/v1`. Authentification par cookie de session HttpOnly ; les mutations exigent l’en-tête `X-CSRF-Token` (double soumission).
+- `Idempotency-Key` (8 à 80 caractères) est **obligatoire** sur les mutations marquées « oui » : une même clé avec le même corps rejoue la réponse d’origine (`Idempotent-Replayed: true`, mots de passe initiaux masqués) ; avec un corps différent → `422 IDEMPOTENCY_KEY_REUSED` ; requête identique encore en cours → `409 IDEMPOTENCY_IN_PROGRESS`.
+- Erreurs : `{ "code": "…", "detail": "…" }`. Codes courants : `UNAUTHENTICATED` 401, `FORBIDDEN_ROLE` 403, `VALIDATION_FAILED` 422, `TARGET_BUSY` 409 (RG8), `RULE_PROTECTED_MANAGEMENT` 409 (RG5), `ACCOUNT_LOCKED` 423.
+- Les opérations longues répondent `202` avec `operation_id` ; suivre `GET /operations/{id}` (statuts : `en_attente`, `validation`, `application`, `verification`, `appliquee`, `refusee`, `retour_arriere`, `annulee`, `echec`).
+- Rôle minimal : `observateur` < `operateur` < `administrateur`.
 
-`minutes` est un entier compris entre 1 et 60. L’API conserve les échantillons dans Redis pendant une heure et renvoie les mesures observées pour les machines actives, switchs connectés, règles actives et débit agrégé. Les alertes actives de switch déconnecté, de lien indisponible et de machine voulue démarrée mais arrêtée expirent si la collecte n’est plus rafraîchie pendant deux minutes.
+## Routes
 
-`POST /reconciliation/run` compare immédiatement ponts/switchs, machines, liens inter-switchs et règles OpenFlow gérées. Il enregistre le rapport 24 heures dans Redis et met à jour `statut_sync`. `NON_GERE` reste informatif. `POST /reconciliation/fix` exige `Idempotency-Key` et crée une opération `reconcilier`; le worker corrige les machines et règles gérées. Les écarts de switch/lien restent affichés si leur correction n’est pas implémentée. Le worker relance la détection à l’intervalle configuré; `AUTO_CORRECT_DRIFT=false` par défaut. Si le contrôleur redémarre, les règles gérées manquantes/divergentes sont remises via une opération si `AUTO_RESYNC_ON_RECONNECT=true`.
-
-## Événements temps réel
-
-Le navigateur se connecte en WebSocket à `/ws` sur la même origine. Le serveur exige un en-tête `Origin` égal à `APP_BASE_URL` et le cookie de session `sdn_session`; les sessions expirées, révoquées ou nécessitant un changement de mot de passe sont refusées. Le serveur vérifie à nouveau la session toutes les 30 secondes. Le flux ne reçoit que les événements permis par le rôle courant.
-
-Les messages WebSocket ont la forme `{event, ts, data}`. Le rôle minimum reste dans l’enveloppe interne Redis et n’est transmis qu’aux sessions autorisées. Types actuellement émis :
-
-- `metrics.updated` : dernier échantillon collecté (observateurs et rôles supérieurs).
-- `alert.raised`, `alert.cleared` : transitions des alertes (observateurs et rôles supérieurs).
-- `topology.changed` : une opération réseau est terminée, avec les cibles changées (observateurs et rôles supérieurs).
-- `operation.updated` : création et évolution d’une opération (opérateurs et administrateurs).
-- `session.ready` : envoyé à la connexion WebSocket; la charge contient `expires_at`.
-- `session.revoked` : envoyé avant fermeture si la session est révoquée pendant la connexion.
-
-Les erreurs HTTP utilisent un code métier et un identifiant `X-Request-Id`. Le contrat HTTP est dans [`packages/shared/openapi/api.yaml`](../packages/shared/openapi/api.yaml). Les adaptateurs de contrôleur et d’infrastructure ont leurs contrats propres.
+| Méthode | Chemin | Rôle minimal | Idempotency-Key | Succès | Description |
+|---|---|---|---|---|---|
+| `GET` | `/api/v1/health` | public | non | 200 | Vivacité de l’API. |
+| `GET` | `/api/v1/ready` | public | non | 200 | Disponibilité de la base, du contrôleur et de l’agent. |
+| `GET` | `/api/v1/version` | public | non | 200 | Nom et version de l’API. |
+| `GET` | `/api/v1/auth/csrf` | public | non | 200 | Émet le jeton CSRF (cookie et corps). |
+| `POST` | `/api/v1/auth/login` | public | non | 200 | Ouvre une session (cookie HttpOnly). |
+| `GET` | `/api/v1/auth/me` | observateur | non | 200 | Compte connecté. |
+| `POST` | `/api/v1/auth/logout` | observateur | non | 200 | Ferme la session et révoque les sessions du compte. |
+| `POST` | `/api/v1/auth/change-password` | observateur | non | 200 | Change le mot de passe. |
+| `GET` | `/api/v1/topology` | observateur | non | 200 | Schéma du réseau : état voulu, état observé et écarts. |
+| `GET` | `/api/v1/topology/machines` | observateur | non | 200 | Liste des machines (état voulu et observé). |
+| `POST` | `/api/v1/topology/machines` | operateur | oui | 202 | Créer une machine (opération asynchrone). |
+| `POST` | `/api/v1/topology/machines/:id/start` | operateur | oui | 202 | Démarrer une machine (opération asynchrone). |
+| `POST` | `/api/v1/topology/machines/:id/stop` | operateur | oui | 202 | Arrêter une machine (opération asynchrone). |
+| `GET` | `/api/v1/topology/machines/:id/console` | operateur | non | 200 | Accéder à la console de la machine. |
+| `GET` | `/api/v1/machines` | observateur | non | 200 | Liste des machines (état voulu et observé). **(alias obsolète, supprimé en phase 11)** |
+| `POST` | `/api/v1/machines` | operateur | oui | 202 | Créer une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
+| `POST` | `/api/v1/machines/:id/start` | operateur | oui | 202 | Démarrer une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
+| `POST` | `/api/v1/machines/:id/stop` | operateur | oui | 202 | Arrêter une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
+| `GET` | `/api/v1/machines/:id/console` | operateur | non | 200 | Accéder à la console de la machine. **(alias obsolète, supprimé en phase 11)** |
+| `GET` | `/api/v1/flows` | observateur | non | 200 | Règles de circulation voulues. |
+| `POST` | `/api/v1/flows/preview` | operateur | non | 200 | Aperçu d’une règle : conflits et protection de la gestion (RG5). |
+| `GET` | `/api/v1/policies/templates` | observateur | non | 200 | Catalogue des modèles de politiques. |
+| `POST` | `/api/v1/policies/preview` | operateur | non | 200 | Aperçu d’un modèle de politique. |
+| `POST` | `/api/v1/policies/apply` | operateur | oui | 202 | Applique un modèle de politique (opération asynchrone). |
+| `GET` | `/api/v1/connectivity/probe` | observateur | non | 200 | Sonde de connectivité entre deux machines. |
+| `GET` | `/api/v1/operations` | operateur | non | 200 | Historique des opérations. |
+| `GET` | `/api/v1/operations/:id` | operateur | non | 200 | Détail d’une opération. |
+| `GET` | `/api/v1/operations/:id/rollback-preview` | operateur | non | 200 | Effet d’une annulation. |
+| `POST` | `/api/v1/operations/:id/rollback` | operateur | oui | 202 | Annule une opération (opération asynchrone). |
+| `GET` | `/api/v1/metrics` | observateur | non | 200 | Résumé et historique du trafic (24 h). |
+| `GET` | `/api/v1/metrics/summary` | observateur | non | 200 | Indicateurs courants. |
+| `GET` | `/api/v1/metrics/history` | observateur | non | 200 | Historique des mesures sur une fenêtre. |
+| `GET` | `/api/v1/alerts` | observateur | non | 200 | Alertes ouvertes ou résolues. |
+| `GET` | `/api/v1/reconciliation` | observateur | non | 200 | Dernier rapport de comparaison voulu / réel. |
+| `POST` | `/api/v1/reconciliation/run` | operateur | non | 202 | Compare immédiatement l’état voulu et l’état réel. |
+| `POST` | `/api/v1/reconciliation/fix` | operateur | oui | 202 | Corrige les écarts (opération asynchrone). |
+| `GET` | `/api/v1/users` | administrateur | non | 200 | Liste des comptes. |
+| `POST` | `/api/v1/users` | administrateur | oui | 201 | Crée un compte (mot de passe initial affiché une fois). |
+| `PATCH` | `/api/v1/users/:id` | administrateur | oui | 200 | Modifie le rôle ou l’état d’un compte. |
+| `GET` | `/api/v1/audit` | administrateur | non | 200 | Journal d’audit. |
+| `GET` | `/api/v1/audit/verify` | administrateur | non | 200 | Vérifie la chaîne d’empreintes du journal. |
+| `POST` | `/api/v1/simulator/faults` | administrateur | oui | 201 | Injecte une panne (mode simulé uniquement). |
+| `DELETE` | `/api/v1/simulator/faults/:id` | administrateur | oui | 204 | Retire une panne simulée. |

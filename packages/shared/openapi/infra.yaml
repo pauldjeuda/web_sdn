@@ -37,6 +37,23 @@ paths:
     post:
       responses:
         '202': { description: VM stop accepted }
+  /vms/{name}/attachment:
+    put:
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [bridge, port_name], properties: { bridge: { type: string }, port_name: { type: string } } }
+      responses:
+        '200': { description: VM attached to the bridge }
+        '404': { description: VM or bridge not found }
+    delete:
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+      responses:
+        '204': { description: VM detached idempotently }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
