@@ -5,7 +5,7 @@ import { isManagedCookie, cookieForRule } from '@sdn/netmodel';
 import { config } from './config.js';
 import { sequelize } from './db.js';
 import { controllerClient, infraClient } from './integrations.js';
-import { openOrRefreshAlert, resolveAlert } from './monitoring.js';
+import { openAlert, resolveAlert } from './alerts.js';
 import { publishSdnEvent } from './events.js';
 
 export type DriftKind = 'MANQUANT' | 'DIVERGENT' | 'SUPPLEMENTAIRE' | 'NON_GERE';
@@ -130,7 +130,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
   report.fin = new Date().toISOString();
   await redis.set(`recon:last:${hostId}`, JSON.stringify(report), 'EX', reportTtlSeconds);
   if (report.total) {
-    await openOrRefreshAlert({ id: `drift-detected:${hostId}`, code: 'DRIFT_DETECTED', gravite: 'avertissement', cible_id: hostId, message: `${report.total} écart(s) entre l’état voulu et l’état observé.`, ouverte_le: report.fin });
+    await openAlert({ cle: `drift-detected:${hostId}`, code: 'DRIFT_DETECTED', gravite: 'avertissement', cibleType: 'hote', cibleId: hostId, message: `${report.total} écart(s) entre l’état voulu et l’état observé.` });
   } else await resolveAlert(`drift-detected:${hostId}`);
   await publishSdnEvent({ type: 'reconciliation.updated', minimum_role: 'observateur', data: { host_id: hostId, ecarts: report.total, derniere_execution: report.fin, report_id: report.id } });
   return report;
