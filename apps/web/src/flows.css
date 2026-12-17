@@ -1,0 +1,20 @@
+.flows-page { display: flex; flex-direction: column; gap: 16px; }
+.flows-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.flows-steps fieldset { border: 1px solid var(--border, #d1d5db); border-radius: 12px; display: grid; gap: 8px; padding: 12px; align-content: start; }
+.flows-steps label, .flows-form label { display: grid; gap: 4px; font-size: 13px; }
+.flows-preview { margin-top: 12px; display: grid; gap: 8px; }
+.flows-impact { margin: 0; padding-left: 18px; font-size: 13px; }
+.flows-message { padding: 8px 12px; border-radius: 8px; margin: 0; font-size: 13px; }
+.flows-message.ok { background: #dcfce7; color: #14532d; }
+.flows-message.error { background: #fee2e2; color: #7f1d1d; }
+.flows-message.warn { background: #fef3c7; color: #78350f; }
+.flows-ack { display: flex !important; grid-auto-flow: column; align-items: center; gap: 8px; }
+.flows-list table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.flows-list th, .flows-list td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border, #e5e7eb); vertical-align: top; }
+.flows-actions { display: flex; gap: 8px; }
+.flows-badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #e5e7eb; color: #111827; }
+.flows-badge.etat-applique, .flows-badge.sync-applique { background: #dcfce7; color: #14532d; }
+.flows-badge.sync-ecart, .flows-badge.etat-desynchronise, .flows-badge.sync-erreur { background: #fee2e2; color: #7f1d1d; }
+.flows-badge.sync-a_appliquer { background: #fef3c7; color: #78350f; }
+.flows-empty { color: var(--muted, #6b7280); }
+@media (max-width: 900px) { .flows-steps { grid-template-columns: 1fr; } }

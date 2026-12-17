@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, csrf, send } from './http';
+import { FlowsPage } from './FlowsPage';
 import { TopologyEditor, type EditorTopology } from './TopologyEditor';
 
 type User = { id: string; nom: string; email: string; role: 'observateur' | 'operateur' | 'administrateur'; doit_changer_mot_de_passe: boolean };
@@ -156,6 +157,7 @@ function PageContent({ page, onTopologyChanged, topology, summary, role, name, o
   if (page === 'dashboard') return <Dashboard topology={topology} summary={summary} metrics={metricsHistory} role={role} name={name} onNavigate={onNavigate} />;
   if (page === 'topology') return <TopologyPage topology={topology} role={role} onCreateMachine={onCreateMachine} onChanged={onTopologyChanged} />;
   if (page === 'machines') return <MachinesPage topology={topology} role={role} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} />;
+  if (page === 'flows') return <><PageHeading eyebrow="ATELIER SDN" title="Règles de circulation" description="Dites qui peut parler à qui, prévisualisez l’impact puis appliquez." /><FlowsPage machines={topology.machines} switches={topology.switches} role={role} /></>;
   if (page === 'policies') return <PoliciesPage topology={topology} role={role} onPreview={onPreviewIsolation} onApply={onApplyIsolation} />;
   if (page === 'operations') return <OperationsPage operations={operations} onRollback={onRollback} />;
   if (page === 'monitoring') return <MonitoringPage summary={summary} metrics={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} canOperate={role !== 'observateur'} onReconcile={onReconcile} onFixDrift={onFixDrift} />;
