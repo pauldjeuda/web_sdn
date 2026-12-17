@@ -46,3 +46,7 @@ Voir [`phases/02.md`](phases/02.md). Machine d'états des opérations, verrous R
 ## 17 décembre 2026 — Phase 3 (topologie CU4)
 
 Voir [`phases/03.md`](phases/03.md). CRUD switchs/liens/machines avec compensation, allocation IP/MAC sans collision, carte React Flow, console (factice en simulé, ticket + pont WS pour le réel). 74 tests d'intégration, 44 unitaires et 2 scénarios e2e verts sur pile native.
+
+## 17 décembre 2026 — Phase 4 (règles de circulation CU5)
+
+Voir [`phases/04.md`](phases/04.md). CRUD des règles, aperçu d'impact, conflits et avertissements à acquitter, application/retrait par opération avec compensation, formulaire guidé. 87 tests d'intégration, 44 unitaires et 3 scénarios e2e verts sur pile native.
