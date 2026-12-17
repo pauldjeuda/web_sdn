@@ -55,7 +55,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
   const hostId = hosts[0]?.id ?? 'unknown';
   const report: ReconciliationReport = { id: randomUUID(), host_id: hostId, debut, fin: new Date().toISOString(), ecarts: [], total: 0 };
   const activeTargets = new Set(activeOps.map((item) => `${item.cible_type}:${item.cible_id}`));
-  const skipAllFlows = activeOps.some((item) => item.type === 'appliquer_modele');
+  const skipAllFlows = activeOps.some((item) => item.type === 'appliquer_modele' || item.type === 'retirer_modele');
   const switchedById = new Map(desiredSwitches.map((item) => [item.id, item]));
   const observedBridgeByDpid = new Map(inspect.bridges.map((item) => [item.dpid.toLowerCase(), item]));
   const observedSwitchByDpid = new Map(observedSwitches.map((item) => [item.dpid.toLowerCase(), item]));

@@ -63,6 +63,8 @@ export const ROUTES: readonly RouteSpec[] = [
   r('POST', '/flows/:id/apply', 'operateur', 'Applique une règle brouillon sur le switch (opération).', { succes: 202, idempotent: true }),
   r('POST', '/flows/preview', 'operateur', 'Aperçu d’une règle : conflits et protection de la gestion (RG5).', { succes: 200 }),
   r('GET', '/policies/templates', 'observateur', 'Catalogue des modèles de politiques.'),
+  r('GET', '/policies/instances', 'observateur', 'Modèles de politiques actuellement appliqués.'),
+  mutation('DELETE', '/policies/instances/:id', 'operateur', 'Retire un modèle appliqué (opération asynchrone).', { succes: 202 }),
   r('POST', '/policies/preview', 'operateur', 'Aperçu d’un modèle de politique.', { succes: 200 }),
   mutation('POST', '/policies/apply', 'operateur', 'Applique un modèle de politique (opération asynchrone).', { succes: 202 }),
   r('GET', '/connectivity/probe', 'observateur', 'Sonde de connectivité entre deux machines.'),

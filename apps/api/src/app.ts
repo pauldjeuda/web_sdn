@@ -22,6 +22,7 @@ import { pickFreeIp, pickFreeMac } from './allocation.js';
 import { uniqueViolation } from './db-errors.js';
 import { registerTopologyRoutes } from './topology-routes.js';
 import { loadNetworkModel } from './network-model.js';
+import { registerPolicyRoutes } from './policies-routes.js';
 import { registerFlowRoutes } from './flows-routes.js';
 import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
 import { listAlerts } from './alerts.js';
@@ -169,7 +170,7 @@ const ACTIVE_SQL = ACTIVE_STATUSES.map((status) => `'${status}'`).join(',');
 async function activeOperationOnMachines(ids: string[]): Promise<string | undefined> {
   if (!ids.length) return undefined;
   const [row] = await selectRows<{ id: string }>(
-    `SELECT id FROM operations WHERE statut IN (${ACTIVE_SQL}) AND ((cible_type='machines' AND cible_id IN (:ids)) OR (type='appliquer_modele' AND JSON_OVERLAPS(JSON_EXTRACT(parametres,'$.machine_ids'), CAST(:json AS JSON)))) LIMIT 1`,
+    `SELECT id FROM operations WHERE statut IN (${ACTIVE_SQL}) AND ((cible_type='machines' AND cible_id IN (:ids)) OR (type IN ('appliquer_modele','retirer_modele') AND JSON_OVERLAPS(JSON_EXTRACT(parametres,'$.machine_ids'), CAST(:json AS JSON)))) LIMIT 1`,
     { ids, json: JSON.stringify(ids) },
   );
   return row?.id;
@@ -358,7 +359,6 @@ api.get('/operations', async (_req, res) => {
   const items = await selectRows<DbOperation>('SELECT * FROM operations ORDER BY cree_le DESC LIMIT 100');
   res.json({ items: items.map((item) => ({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) })), total: items.length });
 });
-api.get('/policies/templates', (_req, res) => res.json({ items: [{ code: 'isolation', nom: 'Isolation', description: 'Bloque les échanges vers et depuis les machines sélectionnées.' }, { code: 'pare_feu_simple', nom: 'Pare-feu simple', description: 'Autorise ou bloque des protocoles et ports ciblés.' }, { code: 'limitation_debit', nom: 'Limitation de débit', description: 'Limite le débit entrant ou sortant.' }] }));
 
 api.get(['/topology/machines', '/machines'], async (_req, res) => {
   const items = await selectRows<DbMachine>('SELECT m.*,s.nom AS switch_nom,s.dpid FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.supprime_le IS NULL ORDER BY m.nom');
@@ -426,54 +426,7 @@ for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['s
 registerTopologyRoutes(api, { problem, selectRows, queueOperation, validIdempotency, redis });
 registerFlowRoutes(api, { problem, selectRows, queueOperation, validIdempotency });
 
-const protectedConfig = flowProtectedConfig;
-type FlowRowApi = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: unknown; actions: unknown };
-type PolicyMachine = { id: string; switch_id: string; adresse_mac: string; nom: string; etat: string };
-async function policyPreview(parametres: { machines: string[]; mode: 'totale' | 'groupe' }): Promise<{ compiled: ReturnType<typeof compileIsolation>; impact: ReturnType<typeof computeImpact>; violations: Array<{ code: string; rules: string[] }> }> {
-  const machines = await selectRows<PolicyMachine>('SELECT id,switch_id,adresse_mac,nom,etat FROM machines WHERE id IN (:ids) AND supprime_le IS NULL', { ids: parametres.machines });
-  if (machines.length !== parametres.machines.length) throw new Error('MACHINE_NOT_FOUND');
-  const compiled = compileIsolation(parametres, machines.map((item) => ({ id: item.id, switch_id: item.switch_id, mac: item.adresse_mac })));
-  const model = await loadNetworkModel(); const rules = model.regles;
-  const after: NetworkModel = { ...model, regles: [...rules, ...compiled.regles] };
-  const violations = compiled.regles.filter((rule) => !protectsManagement(rule, protectedConfig)).map((rule) => ({ code: 'RULE_PROTECTED_MANAGEMENT', rules: [rule.nom] }));
-  return { compiled, impact: computeImpact(model, after), violations };
-}
-api.post('/policies/preview', async (req, res) => {
-  const parsed = policyRequestSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres du modèle sont invalides.', { violations: parsed.error.issues });
-  try {
-    const result = await policyPreview(parsed.data.parametres);
-    res.json({ code: parsed.data.code, regles: result.compiled.regles, meters: result.compiled.meters, impact: result.impact, violations: result.violations, avertissements: [], requires_acknowledgement: false });
-  } catch (error) { if (error instanceof Error && error.message === 'MACHINE_NOT_FOUND') return problem(res, 404, 'NOT_FOUND', 'Une machine sélectionnée est introuvable.'); throw error; }
-});
-api.post('/policies/apply', async (req, res) => {
-  const parsed = policyRequestSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres du modèle sont invalides.', { violations: parsed.error.issues });
-  const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
-  const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
-  if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
-  const busy = await activeOperationOnMachines(parsed.data.parametres.machines);
-  if (busy) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur une des machines choisies.', { operation_id: busy });
-  const preview = await policyPreview(parsed.data.parametres);
-  if (preview.violations.length) return problem(res, 409, 'RULE_PROTECTED_MANAGEMENT', 'Le modèle contient une règle interdite.', { violations: preview.violations });
-  const instanceId = randomUUID(); const operationId = randomUUID(); const flowIds: number[] = [];
-  await sequelize.transaction(async (transaction) => {
-    for (const rule of preview.compiled.regles) {
-      await sequelize.query(
-        `INSERT INTO regles_flux (switch_id,nom,priorite,table_id,criteres,actions,source,modele_id,instance_politique_id,etat,statut_sync,cree_par)
-         VALUES (:switch,:name,:priority,:tableId,:criteria,:actions,'modele',NULL,:instance,'brouillon','a_appliquer',:author)`,
-        { replacements: { switch: rule.switch_id, name: rule.nom, priority: rule.priorite, tableId: rule.table_id, criteria: JSON.stringify(rule.criteres), actions: JSON.stringify(rule.actions), instance: instanceId, author: req.user?.id }, transaction },
-      );
-      const [inserted] = await sequelize.query<{ id: number }>('SELECT LAST_INSERT_ID() AS id', { type: QueryTypes.SELECT, transaction });
-      if (inserted) flowIds.push(inserted.id);
-    }
-    await sequelize.query(
-      `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,cle_idempotence,debut)
-       VALUES (:id,'appliquer_modele','policies',:target,:params,:snapshot,JSON_ARRAY(),'en_attente',NULL,:author,:key,NOW(3))`,
-      { replacements: { id: operationId, target: instanceId, params: JSON.stringify({ instance_id: instanceId, code: 'isolation', flow_ids: flowIds, machine_ids: parsed.data.parametres.machines, mode: parsed.data.parametres.mode }), snapshot: JSON.stringify({ impact: preview.impact }), author: req.user?.id, key }, transaction },
-    );
-  });
-  await publishOperation(operationId, { type: 'appliquer_modele', targetType: 'policies', targetId: instanceId, user: req.user as User });
-  return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, instance_id: instanceId, status: 'en_attente', impact: preview.impact });
-});
+registerPolicyRoutes(api, { problem, selectRows, validIdempotency, publishOperation, activeOperationOnMachines });
 
 api.get('/connectivity/probe', async (req, res) => {
   const src = String(req.query.src ?? ''); const dst = String(req.query.dst ?? '');

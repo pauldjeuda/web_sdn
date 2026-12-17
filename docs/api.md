@@ -51,6 +51,8 @@
 | `POST` | `/api/v1/flows/:id/apply` | operateur | oui | 202 | Applique une règle brouillon sur le switch (opération). |
 | `POST` | `/api/v1/flows/preview` | operateur | non | 200 | Aperçu d’une règle : conflits et protection de la gestion (RG5). |
 | `GET` | `/api/v1/policies/templates` | observateur | non | 200 | Catalogue des modèles de politiques. |
+| `GET` | `/api/v1/policies/instances` | observateur | non | 200 | Modèles de politiques actuellement appliqués. |
+| `DELETE` | `/api/v1/policies/instances/:id` | operateur | oui | 202 | Retire un modèle appliqué (opération asynchrone). |
 | `POST` | `/api/v1/policies/preview` | operateur | non | 200 | Aperçu d’un modèle de politique. |
 | `POST` | `/api/v1/policies/apply` | operateur | oui | 202 | Applique un modèle de politique (opération asynchrone). |
 | `GET` | `/api/v1/connectivity/probe` | observateur | non | 200 | Sonde de connectivité entre deux machines. |

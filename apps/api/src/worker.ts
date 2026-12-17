@@ -17,6 +17,7 @@ type OperationRow = {
   etat_precedent: Record<string, unknown> | string | null; etapes: Array<Record<string, unknown>> | string;
   statut: string; auteur_id: string; auteur_email?: string; operation_parente_id: string | null;
 };
+import { deleteMeters, metersOf, putMeters, removeInstanceOnController, restoreInstanceOnController, verifyInstanceRemoved } from './policies-ops.js';
 import { applyFlowOperation, compensateFlowOperation, isFlowType, lockTargetsFlow, validateFlow, verifyFlowOperation } from './flows-ops.js';
 import { applyTopology, compensateTopology, isTopologyType, lockTargetsTopology, validateTopology, verifyTopology } from './topology-ops.js';
 import { RefusedError, jsonObject, rows, machineById, inspect, waitForVm, putMachine, applyFlow, deleteFlowSafe, type FlowRow, type MachineRow } from './infra-helpers.js';
@@ -89,10 +90,12 @@ async function policyFlows(params: Record<string, unknown>): Promise<FlowRow[]> 
   return rows<FlowRow>("SELECT * FROM regles_flux WHERE instance_politique_id=:instance AND etat<>'supprime' ORDER BY id", { instance: String(params.instance_id) });
 }
 async function applyPolicy(params: Record<string, unknown>): Promise<void> {
+  await putMeters(metersOf(params));
   for (const flow of await policyFlows(params)) await applyFlow(flow);
 }
 async function verifyPolicy(params: Record<string, unknown>): Promise<void> {
   const machineIds = Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : [];
+  if (params.code !== 'isolation') return; // pare-feu et débit : la présence des flux est vérifiée à l'application
   const allMachines = await rows<{ id: string }>('SELECT id FROM machines WHERE supprime_le IS NULL', {});
   for (const selected of machineIds) for (const other of allMachines.map((machine) => machine.id)) {
     if (selected === other) continue;
@@ -106,6 +109,7 @@ async function verifyPolicy(params: Record<string, unknown>): Promise<void> {
 }
 async function compensatePolicy(params: Record<string, unknown>): Promise<boolean> {
   for (const flow of (await policyFlows(params)).reverse()) await deleteFlowSafe(flow);
+  await deleteMeters(metersOf(params));
   return true;
 }
 
@@ -115,6 +119,7 @@ async function processRollback(item: OperationRow, params: Record<string, unknow
   if (original.type === 'appliquer_modele') {
     const flows = await rows<FlowRow>("SELECT * FROM regles_flux WHERE instance_politique_id=:instance AND etat<>'supprime' ORDER BY id DESC", { instance: String(originalParams.instance_id) });
     for (const flow of flows) await deleteFlowSafe(flow);
+    await deleteMeters(metersOf(originalParams));
     await sequelize.query('UPDATE operations SET annulee_par_id=:rollback WHERE id=:original', { replacements: { rollback: item.id, original: original.id } });
     return;
   }
@@ -168,7 +173,7 @@ async function processReconciliation(params: Record<string, unknown>): Promise<v
 async function lockKeysFor(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {
   if (isTopologyType(item.type)) return (await lockTargetsTopology(item)).map(([type, id]) => lockKey(type, id));
   if (isFlowType(item.type)) return (await lockTargetsFlow(item)).map(([type, id]) => lockKey(type, id));
-  if (item.type === 'appliquer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
+  if (item.type === 'appliquer_modele' || item.type === 'retirer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
   if (item.type === 'reconcilier') return [lockKey('hotes', item.cible_id)];
   return [lockKey(item.cible_type, item.cible_id)];
 }
@@ -178,7 +183,7 @@ async function validate(item: OperationRow, params: Record<string, unknown>): Pr
   if (isFlowType(item.type)) return validateFlow(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) {
     if (!(await machineById(item.cible_id).catch(() => null))) throw new RefusedError('MACHINE_NOT_FOUND');
-  } else if (item.type === 'appliquer_modele') {
+  } else if (item.type === 'appliquer_modele' || item.type === 'retirer_modele') {
     if (!(await policyFlows(params)).length) throw new RefusedError('POLICY_EMPTY');
   } else if (item.type === 'annuler') {
     const original = await operation(String(params.operation_id)).catch(() => null);
@@ -194,6 +199,7 @@ async function apply(item: OperationRow, params: Record<string, unknown>): Promi
   if (isFlowType(item.type)) return applyFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return applyMachine(item, params);
   if (item.type === 'appliquer_modele') return applyPolicy(params);
+  if (item.type === 'retirer_modele') return removeInstanceOnController(params);
   if (item.type === 'annuler') return processRollback(item, params);
   return processReconciliation(params);
 }
@@ -202,12 +208,14 @@ async function verify(item: OperationRow, params: Record<string, unknown>): Prom
   if (isFlowType(item.type)) return verifyFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return verifyMachine(item, params);
   if (item.type === 'appliquer_modele') return verifyPolicy(params);
+  if (item.type === 'retirer_modele') return verifyInstanceRemoved(params);
 }
 async function compensate(item: OperationRow, params: Record<string, unknown>): Promise<boolean> {
   if (isTopologyType(item.type)) return compensateTopology(item);
   if (isFlowType(item.type)) return compensateFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return compensateMachine(item);
   if (item.type === 'appliquer_modele') return compensatePolicy(params);
+  if (item.type === 'retirer_modele') { await restoreInstanceOnController(params); return true; }
   return false; // annuler, reconcilier : rien à rétablir automatiquement
 }
 const message = (error: unknown): string => error instanceof Error ? error.message : 'Erreur inconnue.';
@@ -220,6 +228,12 @@ async function rollbackPhase(item: OperationRow, params: Record<string, unknown>
   } catch (compensationError) {
     await saveOperation(item, 'echec', { nom: 'retour_arriere', statut: 'echec' }, `${message(cause)} | retour arrière impossible : ${message(compensationError)}`);
   }
+}
+
+/** Un modèle refusé ou en échec ne laisse pas de brouillons orphelins : seules les règles jamais appliquées sont écartées. */
+async function discardDrafts(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (item.type !== 'appliquer_modele' || typeof params.instance_id !== 'string') return;
+  await sequelize.query("UPDATE regles_flux SET etat='supprime', modifie_le=NOW(3) WHERE instance_politique_id=:id AND etat='brouillon'", { replacements: { id: params.instance_id } });
 }
 
 async function runOperationUnsafe(job: Job<OperationJob>): Promise<void> {
@@ -236,6 +250,7 @@ async function runOperationUnsafe(job: Job<OperationJob>): Promise<void> {
       // RG8 : élément verrouillé → refus explicite ; l'opération ne reste jamais « en attente ».
       const detail = error instanceof TargetBusyError ? 'TARGET_BUSY' : message(error);
       await saveOperation(item, 'refusee', { nom: 'validation', statut: 'refus', duree_ms: Date.now() - began }, detail);
+      await discardDrafts(item, params);
       return;
     }
     await saveOperation(item, 'application', { nom: 'application', statut: 'en_cours' });
@@ -245,7 +260,7 @@ async function runOperationUnsafe(job: Job<OperationJob>): Promise<void> {
       await saveOperation(item, 'verification', { nom: 'verification', statut: 'en_cours' });
       await verify(item, params);
       lock.assertHeld();
-    } catch (error) { await rollbackPhase(item, params, error); return; }
+    } catch (error) { await rollbackPhase(item, params, error); await discardDrafts(item, params); return; }
     await saveOperation(item, 'appliquee', { nom: 'terminee', statut: 'ok', duree_ms: Date.now() - began });
   } finally { await lock?.release(); }
 }
