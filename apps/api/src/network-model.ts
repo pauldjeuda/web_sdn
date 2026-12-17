@@ -17,13 +17,13 @@ export async function loadNetworkModel(): Promise<NetworkModel> {
   const q = <T extends object>(sql: string): Promise<T[]> => sequelize.query<T>(sql, { type: QueryTypes.SELECT });
   const [machines, switches, links, rules] = await Promise.all([
     q<{ id: string; switch_id: string; adresse_mac: string; etat: string }>('SELECT id,switch_id,adresse_mac,etat FROM machines WHERE supprime_le IS NULL'),
-    q<{ id: string; statut_sync: string }>('SELECT id,statut_sync FROM switches WHERE supprime_le IS NULL'),
+    q<{ id: string; etat: string }>('SELECT id,etat FROM switches WHERE supprime_le IS NULL'),
     q<{ extremite_a_id: string; extremite_b_id: string; etat: string }>("SELECT extremite_a_id,extremite_b_id,etat FROM liens WHERE supprime_le IS NULL AND type='switch_switch'"),
     loadActiveRules(),
   ]);
   return {
     machines: machines.map((item) => ({ id: item.id, mac: item.adresse_mac, switch_id: item.switch_id, etat: item.etat === 'demarree' ? 'demarree' as const : 'arretee' as const })),
-    switches: switches.map((item) => ({ id: item.id, etat: item.statut_sync === 'applique' ? 'actif' as const : 'deconnecte' as const })),
+    switches: switches.map((item) => ({ id: item.id, etat: item.etat === 'actif' ? 'actif' as const : 'deconnecte' as const })),
     liens: links.map((item) => ({ a: item.extremite_a_id, b: item.extremite_b_id, etat: item.etat === 'actif' ? 'actif' as const : 'en_panne' as const })),
     regles: rules,
   };

@@ -16,10 +16,10 @@ function shortestPath(model: NetworkModel, start: string, finish: string): strin
   }
   return undefined;
 }
-function packetFor(model: NetworkModel, packet: ProbePacket): { eth_src: string; eth_dst: string; ip_proto?: number; tcp_dst?: number; udp_dst?: number; } | undefined {
+function packetFor(model: NetworkModel, packet: ProbePacket): { eth_src: string; eth_dst: string; eth_type?: number; ip_proto?: number; tcp_dst?: number; udp_dst?: number; } | undefined {
   const src = model.machines.find((m) => m.id === packet.src); const dst = model.machines.find((m) => m.id === packet.dst);
   if (!src || !dst) return undefined;
-  return { eth_src: src.mac.toLowerCase(), eth_dst: dst.mac.toLowerCase(), ...(packet.proto ? { ip_proto: packet.proto } : {}), ...(packet.proto === 6 && packet.port ? { tcp_dst: packet.port } : {}), ...(packet.proto === 17 && packet.port ? { udp_dst: packet.port } : {}) };
+  return { eth_src: src.mac.toLowerCase(), eth_dst: dst.mac.toLowerCase(), ...(packet.proto ? { eth_type: 0x0800, ip_proto: packet.proto } : {}), ...(packet.proto === 6 && packet.port ? { tcp_dst: packet.port } : {}), ...(packet.proto === 17 && packet.port ? { udp_dst: packet.port } : {}) };
 }
 export function evaluatePath(model: NetworkModel, packet: ProbePacket): ProbeResult {
   const start = accessSwitch(model, packet.src); const finish = accessSwitch(model, packet.dst);

@@ -34,11 +34,31 @@ export const isolationParametersSchema = z.object({
   machines: z.array(uuidSchema).min(1).max(20).refine((ids) => new Set(ids).size === ids.length, 'Une machine ne peut apparaître qu’une fois.'),
   mode: z.enum(['totale', 'groupe']).default('totale'),
 }).strict();
-export const policyRequestSchema = z.object({
-  code: z.literal('isolation'),
-  parametres: isolationParametersSchema,
-  acknowledgeWarnings: z.boolean().default(false),
+const cidrSchema = z.string().regex(/^(?:\d{1,3}\.){3}\d{1,3}(?:\/(?:[0-9]|[12][0-9]|3[0-2]))?$/, 'Adresse IPv4 ou CIDR attendu.');
+export const firewallParametersSchema = z.object({
+  machine: uuidSchema,
+  politique_defaut: z.enum(['bloquer', 'autoriser']).default('autoriser'),
+  regles: z.array(z.object({
+    sens: z.enum(['entrant', 'sortant']),
+    protocole: z.enum(['tcp', 'udp', 'icmp', 'tous']),
+    port: z.number().int().min(1).max(65535).optional(),
+    distant_cidr: cidrSchema.optional(),
+    action: z.enum(['autoriser', 'bloquer']),
+  }).strict().refine((rule) => rule.port === undefined || rule.protocole === 'tcp' || rule.protocole === 'udp', { message: 'Un port exige le protocole TCP ou UDP.' })).max(20),
 }).strict();
+export const rateLimitParametersSchema = z.object({
+  machine: uuidSchema,
+  debit_max_kbps: z.number().int().min(64).max(1_000_000),
+  sens: z.enum(['entrant', 'sortant', 'les_deux']).default('les_deux'),
+  rafale_kb: z.number().int().min(1).max(100_000).optional(),
+}).strict();
+export const policyCodes = ['isolation', 'pare_feu_simple', 'limitation_debit'] as const;
+export const policyRequestSchema = z.discriminatedUnion('code', [
+  z.object({ code: z.literal('isolation'), parametres: isolationParametersSchema, acknowledgeWarnings: z.boolean().default(false) }).strict(),
+  z.object({ code: z.literal('pare_feu_simple'), parametres: firewallParametersSchema, acknowledgeWarnings: z.boolean().default(false) }).strict(),
+  z.object({ code: z.literal('limitation_debit'), parametres: rateLimitParametersSchema, acknowledgeWarnings: z.boolean().default(false) }).strict(),
+]);
+export type PolicyRequest = z.infer<typeof policyRequestSchema>;
 
 export const criteriaSchema = z.object({
   in_port: z.number().int().min(1).max(65535).optional(),

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Sequelize } from 'sequelize';
+import { CATALOGUE } from './policy-catalog.js';
 import { SequelizeStorage, Umzug } from 'umzug';
 
 const db = new Sequelize(process.env.DB_NAME ?? 'sdn', process.env.DB_MIGRATOR_USER ?? 'sdn_migrator', process.env.DB_MIGRATOR_PASSWORD, {
@@ -39,6 +40,16 @@ async function createAlertsTable(): Promise<void> {
   await grantRuntimePrivileges();
 }
 
+async function catalogueModeles(): Promise<void> {
+  for (const modele of CATALOGUE) {
+    await db.query(
+      `INSERT INTO modeles_politiques (id,code,nom,description,schema_parametres,actif) VALUES (UUID(),:code,:nom,:description,:schema,TRUE)
+       ON DUPLICATE KEY UPDATE nom=VALUES(nom), description=VALUES(description), schema_parametres=VALUES(schema_parametres), actif=TRUE, version=version+1`,
+      { replacements: { code: modele.code, nom: modele.nom, description: modele.description, schema: JSON.stringify({ champs: modele.champs }) } },
+    );
+  }
+}
+
 async function uniqueActiveNamesAndAddresses(): Promise<void> {
   // Les suppressions sont logiques (supprime_le) : les unicités ne portent que sur les éléments actifs, afin de pouvoir recréer un nom
   // ou réattribuer une adresse IP libérée, tout en interdisant toute collision entre éléments actifs d'un même hôte.
@@ -56,6 +67,7 @@ const umzug = new Umzug({
     { name: '002-audit-lock-privilege', up: grantRuntimePrivileges },
     { name: '003-alertes', up: createAlertsTable },
     { name: '004-unicite-elements-actifs', up: uniqueActiveNamesAndAddresses },
+    { name: '005-catalogue-modeles', up: catalogueModeles },
   ],
   context: db,
   storage: new SequelizeStorage({ sequelize: db }),
