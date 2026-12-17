@@ -17,6 +17,7 @@ paths:
         '200': { description: Bridges, ports, and virtual machines }
   /bridges/{name}:
     put:
+      description: Crée ou réconcilie un bridge ; le corps peut porter dpid (16 hex), controller_target, fail_mode, protocols.
       responses:
         '200': { description: Bridge created or reconciled }
     delete:
@@ -54,6 +55,27 @@ paths:
         - { in: path, name: name, required: true, schema: { type: string } }
       responses:
         '204': { description: VM detached idempotently }
+  /links/{name}:
+    put:
+      description: Crée un lien entre deux bridges (ports patch appairés). Idempotent.
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [bridge_a, port_a, bridge_b, port_b], properties: { bridge_a: { type: string }, port_a: { type: string }, bridge_b: { type: string }, port_b: { type: string } } }
+      responses:
+        '200': { description: Link created }
+        '404': { description: Bridge not found }
+    delete:
+      description: Supprime les deux ports patch du lien. Idempotent.
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: port_a, required: true, schema: { type: string } }
+        - { in: query, name: port_b, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Link removed }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }

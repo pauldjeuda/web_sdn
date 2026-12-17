@@ -80,3 +80,16 @@ describe('secrets et rejeu', () => {
     expect(second.status).toBe(201); expect(second.json.mot_de_passe_initial).toBeUndefined(); expect(second.json.user.id).toBe(first.json.user.id);
   });
 });
+
+describe('journal d’audit sous concurrence', () => {
+  it('40 écritures simultanées ne perdent aucune entrée et la chaîne d’empreintes reste valide', async () => {
+    const machine = (await a.get('/topology/machines')).json.items[0];
+    const before = (await a.get('/audit?limit=1')).json;
+    const replies = await Promise.all(Array.from({ length: 40 }, (_, i) => a.request('PUT', '/topology/positions', { body: { items: [{ type: 'machine', id: machine.id, x: i, y: i }] } })));
+    expect(replies.map((r) => r.status)).toEqual(Array(40).fill(200));
+    const verify = await a.get('/audit/verify'); expect(verify.status).toBe(200); expect(verify.json.valide ?? verify.json.valid ?? verify.json.ok).toBe(true);
+    const rows = await sql<{ total: number }>("SELECT COUNT(*) AS total FROM journal_audit WHERE action='topologie.positions'");
+    expect(Number(rows[0]!.total)).toBeGreaterThanOrEqual(40);
+    void before;
+  });
+});

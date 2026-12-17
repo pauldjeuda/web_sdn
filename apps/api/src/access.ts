@@ -28,9 +28,21 @@ const machineRoutes = (prefix: string, alias: boolean): RouteSpec[] => [
   mutation('POST', prefix, 'operateur', 'Créer une machine (opération asynchrone).', { alias, succes: 202 }),
   mutation('POST', `${prefix}/:id/start`, 'operateur', 'Démarrer une machine (opération asynchrone).', { alias, succes: 202 }),
   mutation('POST', `${prefix}/:id/stop`, 'operateur', 'Arrêter une machine (opération asynchrone).', { alias, succes: 202 }),
-  r('GET', `${prefix}/:id/console`, 'operateur', 'Accéder à la console de la machine.', { alias }),
 ];
 
+const topologyRoutes: RouteSpec[] = [
+  r('GET', '/topology/switches', 'observateur', 'Liste des switchs (état voulu).'),
+  mutation('POST', '/topology/switches', 'operateur', 'Créer un switch (opération asynchrone).', { succes: 202 }),
+  mutation('DELETE', '/topology/switches/:id', 'operateur', 'Supprimer un switch vide (opération asynchrone, compensable).', { succes: 202 }),
+  r('GET', '/topology/links', 'observateur', 'Liste des liens entre switchs.'),
+  mutation('POST', '/topology/links', 'operateur', 'Créer un lien entre deux switchs (refuse doublons et boucles).', { succes: 202 }),
+  mutation('DELETE', '/topology/links/:id', 'operateur', 'Supprimer un lien (opération asynchrone, compensable).', { succes: 202 }),
+  mutation('DELETE', '/topology/machines/:id', 'operateur', 'Supprimer une machine (opération asynchrone, compensable).', { succes: 202 }),
+  mutation('PATCH', '/topology/machines/:id', 'operateur', 'Modifier les ressources d’une machine arrêtée.', { succes: 202 }),
+  mutation('POST', '/topology/machines/:id/attach', 'operateur', 'Rattacher une machine arrêtée à un autre switch.', { succes: 202 }),
+  mutation('PUT', '/topology/positions', 'operateur', 'Enregistrer les positions des nœuds de la carte.', { succes: 200 }),
+  r('POST', '/topology/machines/:id/console', 'operateur', 'Ouvre la console : ticket VNC à usage unique, ou console factice explicite en mode simulé.', { succes: 200 }),
+];
 export const ROUTES: readonly RouteSpec[] = [
   r('GET', '/health', 'public', 'Vivacité de l’API.'), r('GET', '/ready', 'public', 'Disponibilité de la base, du contrôleur et de l’agent.'),
   r('GET', '/version', 'public', 'Nom et version de l’API.'),
@@ -42,6 +54,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('GET', '/topology', 'observateur', 'Schéma du réseau : état voulu, état observé et écarts.'),
   ...machineRoutes('/topology/machines', false),
   ...machineRoutes('/machines', true),
+  ...topologyRoutes,
   r('GET', '/flows', 'observateur', 'Règles de circulation voulues.'),
   r('POST', '/flows/preview', 'operateur', 'Aperçu d’une règle : conflits et protection de la gestion (RG5).', { succes: 200 }),
   r('GET', '/policies/templates', 'observateur', 'Catalogue des modèles de politiques.'),

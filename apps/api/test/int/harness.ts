@@ -122,9 +122,9 @@ export async function sql<T = unknown>(query: string, params: unknown[] = []): P
   try { const [rows] = await connection.query(query, params); return rows as T[]; } finally { await connection.end(); }
 }
 export type WsOutcome = { opened: boolean; status?: number; events: Array<{ event: string; data: unknown }>; close: () => void };
-export function openWs(options: { origin?: string | null; cookie?: string }): Promise<WsOutcome> {
+export function openWs(options: { origin?: string | null; cookie?: string; path?: string }): Promise<WsOutcome> {
   return new Promise((resolvePromise) => {
-    const url = BASE.replace(/^http/, 'ws') + '/ws';
+    const url = BASE.replace(/^http/, 'ws') + (options.path ?? '/ws');
     const headers: Record<string, string> = {};
     if (options.origin !== null) headers.origin = options.origin ?? ORIGIN;
     if (options.cookie) headers.cookie = options.cookie;

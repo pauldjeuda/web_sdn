@@ -17,20 +17,12 @@ type OperationRow = {
   etat_precedent: Record<string, unknown> | string | null; etapes: Array<Record<string, unknown>> | string;
   statut: string; auteur_id: string; auteur_email?: string; operation_parente_id: string | null;
 };
-type MachineRow = { id: string; hote_id: string; switch_id: string | null; nom: string; etat: string; vcpu: number; memoire_mo: number; disque_go: number; image: string; adresse_mac: string; adresse_ip: string | null; port_ovs: string | null; dpid: string | null; switch_nom: string | null };
 type FlowRow = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: Record<string, unknown> | string; actions: Array<Record<string, unknown>> | string; etat: string; statut_sync: string };
-type SimInspect = { vms: Array<{ id: string; name: string; state: string; bridge: string | null; mac: string; vcpu: number; memoire_mo: number }> };
+import { applyTopology, compensateTopology, isTopologyType, lockTargetsTopology, validateTopology, verifyTopology } from './topology-ops.js';
+import { RefusedError, jsonObject, rows, machineById, inspect, waitForVm, putMachine, type MachineRow } from './infra-helpers.js';
 const lockStore = await import('ioredis').then(({ Redis }) => new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 }));
 const activeOperationStatuses: readonly string[] = ACTIVE_STATUSES;
-class RefusedError extends Error {}
 
-function jsonObject<T>(value: T | string | null): T | null {
-  if (value === null) return null;
-  return typeof value === 'string' ? JSON.parse(value) as T : value;
-}
-async function rows<T extends object>(sql: string, replacements: Record<string, unknown>): Promise<T[]> {
-  return sequelize.query<T>(sql, { replacements, type: QueryTypes.SELECT });
-}
 async function operation(id: string): Promise<OperationRow> {
   const found = await rows<OperationRow>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id });
   if (!found[0]) throw new Error('OPERATION_NOT_FOUND');
@@ -57,28 +49,6 @@ async function saveOperation(item: OperationRow, status: OperationStatus, step?:
   item.statut = status;
   item.etapes = steps;
 }
-async function machineById(id: string): Promise<MachineRow> {
-  const found = await rows<MachineRow>(
-    `SELECT m.*, s.dpid, s.nom AS switch_nom FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.id=:id AND m.supprime_le IS NULL LIMIT 1`, { id },
-  );
-  if (!found[0]) throw new Error('MACHINE_NOT_FOUND');
-  return found[0];
-}
-async function inspect(): Promise<SimInspect> { return infraClient.request<SimInspect>('/inspect'); }
-async function waitForVm(id: string, expected: 'running' | 'shutoff' | 'absent'): Promise<void> {
-  for (let attempt = 0; attempt < 18; attempt += 1) {
-    const current = await inspect();
-    const vm = current.vms.find((candidate) => candidate.id === id);
-    if ((expected === 'absent' && !vm) || (expected !== 'absent' && vm?.state === expected)) return;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  throw new Error(`VERIFICATION_FAILED:${expected}`);
-}
-async function putMachine(machine: MachineRow): Promise<void> {
-  if (!machine.switch_nom) throw new Error('SWITCH_REQUIRED');
-  await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}`, { method: 'PUT', body: JSON.stringify({ id: machine.id, bridge: machine.switch_nom, mac: machine.adresse_mac, ip: machine.adresse_ip, vcpu: machine.vcpu, memoire_mo: machine.memoire_mo, disque_go: machine.disque_go, image: machine.image, port_name: machine.port_ovs ?? `v-${machine.nom}` }) });
-}
-
 async function applyFlow(flow: FlowRow): Promise<void> {
   const rule = { id: String(flow.id), switch_id: flow.switch_id, nom: flow.nom, priorite: flow.priorite, table_id: flow.table_id, criteres: jsonObject(flow.criteres) ?? {}, actions: jsonObject(flow.actions) ?? [] };
   const [switchRow] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
@@ -209,13 +179,15 @@ async function processReconciliation(params: Record<string, unknown>): Promise<v
   if (remaining) throw new Error(`RECONCILIATION_INCOMPLETE:${remaining}`);
 }
 
-function lockKeysFor(item: OperationRow, params: Record<string, unknown>): string[] {
+async function lockKeysFor(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {
+  if (isTopologyType(item.type)) return (await lockTargetsTopology(item)).map(([type, id]) => lockKey(type, id));
   if (item.type === 'appliquer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
   if (item.type === 'reconcilier') return [lockKey('hotes', item.cible_id)];
   return [lockKey(item.cible_type, item.cible_id)];
 }
 /** Validation (RG3, avant application) : toute cause de refus lève RefusedError. */
 async function validate(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (isTopologyType(item.type)) return validateTopology(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) {
     if (!(await machineById(item.cible_id).catch(() => null))) throw new RefusedError('MACHINE_NOT_FOUND');
   } else if (item.type === 'appliquer_modele') {
@@ -230,16 +202,19 @@ async function validate(item: OperationRow, params: Record<string, unknown>): Pr
   } else throw new RefusedError(`UNSUPPORTED_OPERATION:${item.type}`);
 }
 async function apply(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (isTopologyType(item.type)) return applyTopology(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return applyMachine(item, params);
   if (item.type === 'appliquer_modele') return applyPolicy(params);
   if (item.type === 'annuler') return processRollback(item, params);
   return processReconciliation(params);
 }
 async function verify(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (isTopologyType(item.type)) return verifyTopology(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return verifyMachine(item, params);
   if (item.type === 'appliquer_modele') return verifyPolicy(params);
 }
 async function compensate(item: OperationRow, params: Record<string, unknown>): Promise<boolean> {
+  if (isTopologyType(item.type)) return compensateTopology(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return compensateMachine(item);
   if (item.type === 'appliquer_modele') return compensatePolicy(params);
   return false; // annuler, reconcilier : rien à rétablir automatiquement
@@ -256,7 +231,7 @@ async function rollbackPhase(item: OperationRow, params: Record<string, unknown>
   }
 }
 
-async function runOperation(job: Job<OperationJob>): Promise<void> {
+async function runOperationUnsafe(job: Job<OperationJob>): Promise<void> {
   const item = await operation(job.data.operationId);
   if (item.statut !== 'en_attente') return; // déjà traitée (relance de la file)
   const params = jsonObject(item.parametres) ?? {};
@@ -264,7 +239,7 @@ async function runOperation(job: Job<OperationJob>): Promise<void> {
   try {
     await saveOperation(item, 'validation', { nom: 'validation', statut: 'en_cours' });
     try {
-      lock = await acquireLocks(lockStore, lockKeysFor(item, params), { ttlMs: config.OPERATION_LOCK_TTL_MS, waitMs: config.OPERATION_LOCK_WAIT_MS });
+      lock = await acquireLocks(lockStore, await lockKeysFor(item, params), { ttlMs: config.OPERATION_LOCK_TTL_MS, waitMs: config.OPERATION_LOCK_WAIT_MS });
       await validate(item, params);
     } catch (error) {
       // RG8 : élément verrouillé → refus explicite ; l'opération ne reste jamais « en attente ».
@@ -284,9 +259,18 @@ async function runOperation(job: Job<OperationJob>): Promise<void> {
   } finally { await lock?.release(); }
 }
 
+/** Filet de sécurité : une exception inattendue ne doit jamais laisser une opération bloquée dans un état actif. */
+async function runOperation(job: Job<OperationJob>): Promise<void> {
+  try { await runOperationUnsafe(job); }
+  catch (error) {
+    await sequelize.query("UPDATE operations SET statut='echec', erreur=:error, fin=NOW(3), modifie_le=NOW(3) WHERE id=:id AND statut NOT IN ('appliquee','refusee','annulee','echec')",
+      { replacements: { id: job.data.operationId, error: JSON.stringify({ detail: `ERREUR_INTERNE:${message(error)}`.slice(0, 300) }) } }).catch(() => undefined);
+    throw error;
+  }
+}
 const worker = new Worker<OperationJob>('sdn-operations', runOperation, { connection: queueConnection, concurrency: 4, lockDuration: 60_000 });
 worker.on('ready', () => process.stdout.write('Worker SDN prêt ; file des opérations active.\n'));
-worker.on('failed', (job, error) => process.stderr.write(`operation=${job?.data.operationId ?? 'unknown'} worker_error=${error.name}\n`));
+worker.on('failed', (job, error) => process.stderr.write(`operation=${job?.data.operationId ?? 'unknown'} worker_error=${error.name}:${error.message.slice(0, 200)}\n`));
 
 let reconciliationBusy = false;
 async function enqueueSystemReconciliation(reportId: string, hostId: string, params: Record<string, unknown>): Promise<void> {

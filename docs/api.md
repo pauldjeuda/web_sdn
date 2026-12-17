@@ -28,12 +28,21 @@
 | `POST` | `/api/v1/topology/machines` | operateur | oui | 202 | Créer une machine (opération asynchrone). |
 | `POST` | `/api/v1/topology/machines/:id/start` | operateur | oui | 202 | Démarrer une machine (opération asynchrone). |
 | `POST` | `/api/v1/topology/machines/:id/stop` | operateur | oui | 202 | Arrêter une machine (opération asynchrone). |
-| `GET` | `/api/v1/topology/machines/:id/console` | operateur | non | 200 | Accéder à la console de la machine. |
 | `GET` | `/api/v1/machines` | observateur | non | 200 | Liste des machines (état voulu et observé). **(alias obsolète, supprimé en phase 11)** |
 | `POST` | `/api/v1/machines` | operateur | oui | 202 | Créer une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
 | `POST` | `/api/v1/machines/:id/start` | operateur | oui | 202 | Démarrer une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
 | `POST` | `/api/v1/machines/:id/stop` | operateur | oui | 202 | Arrêter une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
-| `GET` | `/api/v1/machines/:id/console` | operateur | non | 200 | Accéder à la console de la machine. **(alias obsolète, supprimé en phase 11)** |
+| `GET` | `/api/v1/topology/switches` | observateur | non | 200 | Liste des switchs (état voulu). |
+| `POST` | `/api/v1/topology/switches` | operateur | oui | 202 | Créer un switch (opération asynchrone). |
+| `DELETE` | `/api/v1/topology/switches/:id` | operateur | oui | 202 | Supprimer un switch vide (opération asynchrone, compensable). |
+| `GET` | `/api/v1/topology/links` | observateur | non | 200 | Liste des liens entre switchs. |
+| `POST` | `/api/v1/topology/links` | operateur | oui | 202 | Créer un lien entre deux switchs (refuse doublons et boucles). |
+| `DELETE` | `/api/v1/topology/links/:id` | operateur | oui | 202 | Supprimer un lien (opération asynchrone, compensable). |
+| `DELETE` | `/api/v1/topology/machines/:id` | operateur | oui | 202 | Supprimer une machine (opération asynchrone, compensable). |
+| `PATCH` | `/api/v1/topology/machines/:id` | operateur | oui | 202 | Modifier les ressources d’une machine arrêtée. |
+| `POST` | `/api/v1/topology/machines/:id/attach` | operateur | oui | 202 | Rattacher une machine arrêtée à un autre switch. |
+| `PUT` | `/api/v1/topology/positions` | operateur | oui | 200 | Enregistrer les positions des nœuds de la carte. |
+| `POST` | `/api/v1/topology/machines/:id/console` | operateur | non | 200 | Ouvre la console : ticket VNC à usage unique, ou console factice explicite en mode simulé. |
 | `GET` | `/api/v1/flows` | observateur | non | 200 | Règles de circulation voulues. |
 | `POST` | `/api/v1/flows/preview` | operateur | non | 200 | Aperçu d’une règle : conflits et protection de la gestion (RG5). |
 | `GET` | `/api/v1/policies/templates` | observateur | non | 200 | Catalogue des modèles de politiques. |

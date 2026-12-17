@@ -160,19 +160,6 @@ paths:
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-  /machines/{id}/console:
-    get:
-      summary: "Accéder à la console de la machine."
-      deprecated: true
-      security: [{ session: [] }]
-      x-role-minimal: operateur
-      x-idempotent: false
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string } }
-      responses:
-        '200': { description: Succès }
-        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /machines/{id}/start:
     post:
       summary: "Démarrer une machine (opération asynchrone)."
@@ -401,6 +388,44 @@ paths:
         '200': { description: Succès }
         '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/links:
+    get:
+      summary: "Liste des liens entre switchs."
+      security: [{ session: [] }]
+      x-role-minimal: observateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+    post:
+      summary: "Créer un lien entre deux switchs (refuse doublons et boucles)."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/links/{id}:
+    delete:
+      summary: "Supprimer un lien (opération asynchrone, compensable)."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /topology/machines:
     get:
       summary: "Liste des machines (état voulu et observé)."
@@ -424,9 +449,53 @@ paths:
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/machines/{id}:
+    delete:
+      summary: "Supprimer une machine (opération asynchrone, compensable)."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+    patch:
+      summary: "Modifier les ressources d’une machine arrêtée."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/machines/{id}/attach:
+    post:
+      summary: "Rattacher une machine arrêtée à un autre switch."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /topology/machines/{id}/console:
-    get:
-      summary: "Accéder à la console de la machine."
+    post:
+      summary: "Ouvre la console : ticket VNC à usage unique, ou console factice explicite en mode simulé."
       security: [{ session: [] }]
       x-role-minimal: operateur
       x-idempotent: false
@@ -436,6 +505,7 @@ paths:
         '200': { description: Succès }
         '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /topology/machines/{id}/start:
     post:
       summary: "Démarrer une machine (opération asynchrone)."
@@ -454,6 +524,58 @@ paths:
   /topology/machines/{id}/stop:
     post:
       summary: "Arrêter une machine (opération asynchrone)."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/positions:
+    put:
+      summary: "Enregistrer les positions des nœuds de la carte."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/switches:
+    get:
+      summary: "Liste des switchs (état voulu)."
+      security: [{ session: [] }]
+      x-role-minimal: observateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+    post:
+      summary: "Créer un switch (opération asynchrone)."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /topology/switches/{id}:
+    delete:
+      summary: "Supprimer un switch vide (opération asynchrone, compensable)."
       security: [{ session: [] }]
       x-role-minimal: operateur
       x-idempotent: true

@@ -67,10 +67,23 @@ app.get('/infra/health', (_req, res) => res.json({ status: 'ok', version: '0.1.0
 app.get('/infra/inspect', (_req, res) => res.json({ bridges: [...state.bridges.values()].map(({ name, dpid, controller, fail_mode, protocols, ports }) => ({ name, dpid, controller, fail_mode, protocols, ports })), vms: [...state.vms.values()].map((vm) => ({ id: vm.id, name: vm.name, state: vm.state, mac: vm.mac, bridge: vm.bridge, port: vm.port, vcpu: vm.vcpu, memoire_mo: vm.memoire_mo })), collected_at: new Date().toISOString() }));
 app.put('/infra/bridges/:name', (req, res) => {
   const name = String(req.params.name); let bridge = state.bridges.get(name);
-  if (!bridge) { bridge = { id: crypto.randomUUID(), name, dpid: `000000000000${state.bridges.size.toString(16).padStart(4, '0')}`, controller: String(req.body.controller_target ?? 'tcp:127.0.0.1:6653'), fail_mode: String(req.body.fail_mode ?? 'secure'), protocols: [String(req.body.protocols ?? 'OpenFlow13')], ports: [], connected: false, connected_at: null }; state.bridges.set(name, bridge); state.flows.set(name, new Map()); state.meters.set(name, new Map()); setTimeout(() => { if (bridge) { bridge.connected = true; bridge.connected_at = new Date().toISOString(); } }, 300); }
+  if (!bridge) { bridge = { id: crypto.randomUUID(), name, dpid: typeof req.body.dpid === 'string' && /^[0-9a-f]{16}$/.test(req.body.dpid) ? req.body.dpid : `000000000000${state.bridges.size.toString(16).padStart(4, '0')}`, controller: String(req.body.controller_target ?? 'tcp:127.0.0.1:6653'), fail_mode: String(req.body.fail_mode ?? 'secure'), protocols: [String(req.body.protocols ?? 'OpenFlow13')], ports: [], connected: false, connected_at: null }; state.bridges.set(name, bridge); state.flows.set(name, new Map()); state.meters.set(name, new Map()); setTimeout(() => { if (bridge) { bridge.connected = true; bridge.connected_at = new Date().toISOString(); } }, 300); }
   res.json({ status: 'accepted' });
 });
 app.delete('/infra/bridges/:name', (req, res) => { state.bridges.delete(String(req.params.name)); state.flows.delete(String(req.params.name)); state.meters.delete(String(req.params.name)); res.status(204).end(); });
+app.put('/infra/links/:name', (req, res) => {
+  const body = req.body as { bridge_a?: string; port_a?: string; bridge_b?: string; port_b?: string };
+  const a = state.bridges.get(String(body.bridge_a ?? '')); const b = state.bridges.get(String(body.bridge_b ?? ''));
+  if (!a || !b || !body.port_a || !body.port_b || a === b) return res.status(404).json({ code: 'BRIDGE_NOT_FOUND' });
+  if (!a.ports.some((port) => port.name === body.port_a)) a.ports.push({ port_no: nextPort(state, a.name), name: body.port_a, mac: `02:00:00:00:${a.dpid.slice(-2)}:${String(a.ports.length + 1).padStart(2, '0')}`, state: 'up', type: 'patch', peer: body.port_b });
+  if (!b.ports.some((port) => port.name === body.port_b)) b.ports.push({ port_no: nextPort(state, b.name), name: body.port_b, mac: `02:00:00:00:${b.dpid.slice(-2)}:${String(b.ports.length + 1).padStart(2, '0')}`, state: 'up', type: 'patch', peer: body.port_a });
+  res.json({ status: 'accepted' });
+});
+app.delete('/infra/links/:name', (req, res) => {
+  const portA = String(req.query.port_a ?? ''); const portB = String(req.query.port_b ?? '');
+  for (const bridge of state.bridges.values()) bridge.ports = bridge.ports.filter((port) => port.name !== portA && port.name !== portB);
+  res.status(204).end();
+});
 app.put('/infra/vms/:name', (req, res) => {
   const name = String(req.params.name); const body = req.body as Record<string, unknown>; const bridge = String(body.bridge ?? '');
   if (!state.bridges.has(bridge)) return res.status(404).json({ code: 'BRIDGE_NOT_FOUND' });

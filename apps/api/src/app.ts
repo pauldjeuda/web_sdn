@@ -18,6 +18,9 @@ import { sequelize, User } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
 import { operationsQueue } from './jobs.js';
 import { publishSdnEvent } from './events.js';
+import { pickFreeIp, pickFreeMac } from './allocation.js';
+import { uniqueViolation } from './db-errors.js';
+import { registerTopologyRoutes } from './topology-routes.js';
 import { listAlerts } from './alerts.js';
 import { METRICS_RETENTION_HOURS, readActiveAlerts, readMetricHistory } from './monitoring.js';
 import { readLastReport, runReconciliation } from './reconciliation.js';
@@ -158,7 +161,6 @@ async function selectRows<T extends object>(sql: string, replacements: Record<st
   return sequelize.query<T>(sql, { replacements, type: QueryTypes.SELECT });
 }
 function decoded<T>(value: T | string | null): T | null { return value === null ? null : typeof value === 'string' ? JSON.parse(value) as T : value; }
-function macForId(id: string): string { return `02:${id.replaceAll('-', '').slice(0, 10).match(/.{2}/g)?.join(':') ?? '00:00:00:00:00'}`; }
 const ACTIVE_SQL = ACTIVE_STATUSES.map((status) => `'${status}'`).join(',');
 /** RG8 : opération active qui touche déjà une des machines (opération directe ou modèle de politique). */
 async function activeOperationOnMachines(ids: string[]): Promise<string | undefined> {
@@ -273,7 +275,7 @@ api.get('/topology', async (_req, res) => {
     const switches = desiredSwitches.map((sw) => {
       const connected = observedSwitches.some((item) => item.dpid === sw.dpid && item.connected === true);
       const bridge = bridgeByName.get(String(sw.nom));
-      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: 0, ports: bridge?.ports ?? [] };
+      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, ui_position: sw.ui_position ?? null, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: 0, ports: bridge?.ports ?? [] };
     });
     const machines = desiredMachines.map((machine) => {
       const actual = actualVmById.get(machine.id);
@@ -285,7 +287,7 @@ api.get('/topology', async (_req, res) => {
         const from = candidate.src as { dpid?: string } | undefined; const to = candidate.dst as { dpid?: string } | undefined;
         return Boolean(a && b && ((from?.dpid === a.dpid && to?.dpid === b.dpid) || (from?.dpid === b.dpid && to?.dpid === a.dpid)));
       });
-      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: 8.4, index };
+      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: 8.4, a_id: link.extremite_a_id, b_id: link.extremite_b_id, debit_max_mbps: link.debit_max_mbps ?? null, index };
     });
     const ecarts = [...switches, ...machines, ...links].filter((item) => item.statut_sync === 'ecart').map((item) => ({ cible_id: item.id, statut: 'ecart' }));
     res.json({ version: Date.now(), hotes: hosts, switches, machines, liens: links, ecarts });
@@ -369,19 +371,21 @@ api.post(['/topology/machines', '/machines'], async (req, res) => {
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
   const existing = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
   if (existing[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${existing[0].id}`).json({ operation_id: existing[0].id, status: 'en_attente', duplicate: true });
-  const input = parsed.data; const id = randomUUID(); const mac = macForId(id); const operationId = randomUUID(); let machineIp = '';
+  const input = parsed.data; const id = randomUUID(); let mac = ''; const operationId = randomUUID(); let machineIp = '';
   try {
     await sequelize.transaction(async (transaction) => {
-      const [host] = await sequelize.query<{ id: string }>('SELECT id FROM hotes WHERE id=:id AND supprime_le IS NULL LIMIT 1', { replacements: { id: input.hote_id }, type: QueryTypes.SELECT, transaction });
+      const [host] = await sequelize.query<{ id: string }>('SELECT id FROM hotes WHERE id=:id AND supprime_le IS NULL LIMIT 1 FOR UPDATE', { replacements: { id: input.hote_id }, type: QueryTypes.SELECT, transaction });
       const [sw] = await sequelize.query<{ id: string; hote_id: string }>('SELECT id,hote_id FROM switches WHERE id=:id AND supprime_le IS NULL LIMIT 1', { replacements: { id: input.switch_id }, type: QueryTypes.SELECT, transaction });
       if (!host || !sw || sw.hote_id !== host.id) throw new Error('HOST_OR_SWITCH_NOT_FOUND');
       const [count] = await sequelize.query<{ total: number }>('SELECT COUNT(*) AS total FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
       if ((count?.total ?? 0) >= config.MAX_MACHINES_PER_HOST) throw new Error('QUOTA_EXCEEDED');
+      // Le verrou de ligne sur l'hôte (premier SELECT ci-dessus, FOR UPDATE) sérialise les attributions : le cliché de lecture n'est pris qu'après l'obtention du verrou.
       const addresses = await sequelize.query<{ adresse_ip: string | null }>('SELECT adresse_ip FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
-      const used = new Set(addresses.map((item) => item.adresse_ip));
-      const freeHost = Array.from({ length: 100 }, (_, offset) => 100 + offset).find((candidate) => !used.has(`10.10.0.${candidate}`));
-      if (!freeHost) throw new Error('QUOTA_EXCEEDED');
-      machineIp = `10.10.0.${freeHost}`;
+      const freeIp = pickFreeIp(addresses.map((item) => item.adresse_ip));
+      if (!freeIp) throw new Error('QUOTA_EXCEEDED');
+      machineIp = freeIp;
+      const macs = await sequelize.query<{ adresse_mac: string }>('SELECT adresse_mac FROM machines', { type: QueryTypes.SELECT, transaction });
+      mac = pickFreeMac(new Set(macs.map((item) => item.adresse_mac)));
       await sequelize.query(
         `INSERT INTO machines (id,hote_id,switch_id,nom,etat,vcpu,memoire_mo,disque_go,image,adresse_mac,adresse_ip,port_ovs,statut_sync)
          VALUES (:id,:host,:switch,:name,'creee',:vcpu,:memory,:disk,:image,:mac,:ip,:port,'a_appliquer')`,
@@ -390,13 +394,15 @@ api.post(['/topology/machines', '/machines'], async (req, res) => {
       await sequelize.query(
         `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,cle_idempotence,debut)
          VALUES (:id,'creer_machine','machines',:target,:params,NULL,JSON_ARRAY(),'en_attente',NULL,:author,:key,NOW(3))`,
-        { replacements: { id: operationId, target: id, params: JSON.stringify({ demarrer: true }), author: req.user?.id, key }, transaction },
+        { replacements: { id: operationId, target: id, params: JSON.stringify({ demarrer: true, switch_id: input.switch_id }), author: req.user?.id, key }, transaction },
       );
     });
   } catch (error) {
     if (error instanceof Error && error.message === 'QUOTA_EXCEEDED') return problem(res, 409, 'QUOTA_EXCEEDED', `La limite de ${config.MAX_MACHINES_PER_HOST} machines par hôte est atteinte.`);
     if (error instanceof Error && error.message === 'HOST_OR_SWITCH_NOT_FOUND') return problem(res, 422, 'VALIDATION_FAILED', 'Choisissez un hôte et un switch existants sur le même hôte.');
-    if (error instanceof Error && /Duplicate entry/.test(error.message)) return problem(res, 409, 'NAME_ALREADY_USED', 'Ce nom de machine est déjà utilisé sur cet hôte.');
+    const unique = uniqueViolation(error) ?? '';
+    if (unique.includes('uq_machine_actif_ip') || unique.includes('adresse_mac')) return problem(res, 409, 'TARGET_BUSY', 'Une autre création a réservé la même adresse ; réessayez.');
+    if (unique.includes('uq_machine_actif_nom')) return problem(res, 409, 'NAME_ALREADY_USED', 'Ce nom de machine est déjà utilisé sur cet hôte.');
     throw error;
   }
   const operationInput = { type: 'creer_machine', targetType: 'machines', targetId: id, user: req.user as User };
@@ -418,7 +424,7 @@ for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['s
     return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate, action: verb });
   });
 }
-api.get(['/topology/machines/:id/console', '/machines/:id/console'], (_req, res) => problem(res, 409, 'CONSOLE_UNAVAILABLE_SIMULATED', 'La console est disponible uniquement avec une infrastructure réelle.'));
+registerTopologyRoutes(api, { problem, selectRows, queueOperation, validIdempotency, redis });
 
 function normalizeRule(rule: RuleSpec): RuleSpec {
   const criteria = { ...rule.criteres };

@@ -86,6 +86,7 @@ kill_port() { for pid in $(ss -ltnp 2>/dev/null | grep ":$1 " | grep -o 'pid=[0-
 restart_app() {
   load_env
   (cd "$ROOT" && npm run build >"$RUN/logs/build.log" 2>&1)
+  (cd "$ROOT/apps/api" && npm run migrate >"$RUN/logs/migrate.log" 2>&1)
   kill_port 3000; kill_port 9000
   [ -f "$RUN/worker.pid" ] && kill "$(cat "$RUN/worker.pid")" 2>/dev/null || true
   pkill -f "node dist/worker.js" 2>/dev/null || true

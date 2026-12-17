@@ -71,3 +71,23 @@ export const ruleSchema = z.object({
   criteres: criteriaSchema,
   actions: z.array(actionSchema).min(1).max(8),
 }).strict();
+
+export const createSwitchSchema = z.object({
+  hote_id: uuidSchema,
+  nom: z.string().regex(/^[a-z][a-z0-9_-]{1,14}$/, 'Nom de 2 à 15 caractères : minuscules, chiffres, - et _.'),
+}).strict();
+export const createLinkSchema = z.object({
+  type: z.literal('switch_switch').default('switch_switch'),
+  a_id: uuidSchema,
+  b_id: uuidSchema,
+  debit_max_mbps: z.number().int().min(1).max(100000).optional(),
+}).strict().refine((value) => value.a_id !== value.b_id, 'Un lien relie deux switchs distincts.');
+export const updateMachineSchema = z.object({
+  vcpu: z.number().int().min(1).max(8).optional(),
+  memoire_mo: z.number().int().min(256).max(8192).optional(),
+  disque_go: z.number().int().min(1).max(100).optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, 'Indiquez au moins une ressource à modifier.');
+export const attachMachineSchema = z.object({ switch_id: uuidSchema }).strict();
+export const positionsSchema = z.object({
+  items: z.array(z.object({ type: z.enum(['switch', 'machine']), id: uuidSchema, x: z.number().min(-100000).max(100000), y: z.number().min(-100000).max(100000) }).strict()).min(1).max(200),
+}).strict();
