@@ -16,7 +16,7 @@ describe('network model primitives', () => {
   });
   it('rejects management traffic drops and allows unrelated service ports', () => {
     expect(protectsManagement(baseRule(), { cidrs: ['10.0.0.0/24'], ports: [22, 443] })).toBe(false);
-    expect(protectsManagement(baseRule({ criteres: { eth_type: 0x0800, ip_proto: 6, tcp_dst: 80 } }), { cidrs: ['10.0.0.0/24'], ports: [22, 3000] })).toBe(true);
+    expect(protectsManagement(baseRule({ criteres: { eth_src: '02:00:00:00:10:01', eth_type: 0x0800, ip_proto: 6, tcp_dst: 80 } }), { cidrs: ['10.0.0.0/24'], ports: [22, 3000] })).toBe(true);
   });
   it('detects duplicate and contradictory equal-priority rules', () => {
     const candidate = baseRule();
@@ -25,5 +25,34 @@ describe('network model primitives', () => {
   });
   it('keeps the managed cookie prefix and uses hex strings', () => {
     expect(cookieForRule(42)).toBe('0x53444E000000002a');
+  });
+});
+
+describe('RG5 · accès de gestion protégé', () => {
+  const management = { cidrs: ['10.0.0.0/24'], ports: [22, 6653] };
+  const block = (criteres: RuleSpec['criteres']): RuleSpec => baseRule({ criteres, actions: [{ type: 'drop' }] });
+  it('RG5 refuse une règle drop sans aucun critère', () => {
+    expect(protectsManagement(block({}), management)).toBe(false);
+  });
+  it('RG5 refuse une règle drop trop large (protocole seul, sans machine ni adresse visée)', () => {
+    expect(protectsManagement(block({ eth_type: 0x0800, ip_proto: 6 }), management)).toBe(false);
+    expect(protectsManagement(block({ eth_type: 0x0800, ip_proto: 6, tcp_dst: 8080 }), management)).toBe(false);
+  });
+  it('RG5 refuse un préfixe qui recouvre le réseau de gestion (0.0.0.0/0 ou /8)', () => {
+    expect(protectsManagement(block({ ipv4_dst: '0.0.0.0/0' }), management)).toBe(false);
+    expect(protectsManagement(block({ ipv4_src: '10.0.0.0/8' }), management)).toBe(false);
+    expect(protectsManagement(block({ ipv4_dst: '10.0.0.7/32' }), management)).toBe(false);
+  });
+  it('RG5 refuse un port de gestion même avec une machine visée, et une adresse illisible', () => {
+    expect(protectsManagement(block({ eth_src: '02:00:00:00:10:01', ip_proto: 6, tcp_dst: 22 }), management)).toBe(false);
+    expect(protectsManagement(block({ ipv4_dst: 'pas-une-adresse' }), management)).toBe(false);
+  });
+  it('RG5 refuse une redirection trop large mais accepte « laisser passer »', () => {
+    expect(protectsManagement(baseRule({ criteres: {}, actions: [{ type: 'output', port: 3 }] }), management)).toBe(false);
+    expect(protectsManagement(baseRule({ criteres: {}, actions: [{ type: 'output', port: 'NORMAL' }] }), management)).toBe(true);
+  });
+  it('RG5 accepte le blocage borné à une machine ou à une adresse hors gestion', () => {
+    expect(protectsManagement(block({ eth_src: '02:00:00:00:10:01' }), management)).toBe(true);
+    expect(protectsManagement(block({ ipv4_dst: '192.168.50.4/32' }), management)).toBe(true);
   });
 });
