@@ -46,7 +46,18 @@ function matchesStoredHash(row: AuditRow): boolean {
   return false;
 }
 
+/** Interblocage (1213) ou délai de verrou (1205) : l'écriture du journal est rejouée, jamais perdue. */
+const isRetryable = (error: unknown): boolean => { const errno = (error as { parent?: { errno?: number } } | null)?.parent?.errno; return errno === 1213 || errno === 1205; };
 export async function appendAudit(input: AuditInput): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try { await appendAuditOnce(input); return; }
+    catch (error) {
+      if (!isRetryable(error) || attempt >= 6) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 15 * 2 ** attempt + Math.random() * 25));
+    }
+  }
+}
+async function appendAuditOnce(input: AuditInput): Promise<void> {
   await sequelize.transaction(async (transaction) => {
     const previous = await sequelize.query<AuditRow>(
       'SELECT id, hash FROM journal_audit ORDER BY id DESC LIMIT 1 FOR UPDATE',
