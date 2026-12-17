@@ -21,6 +21,9 @@ import { publishSdnEvent } from './events.js';
 import { pickFreeIp, pickFreeMac } from './allocation.js';
 import { uniqueViolation } from './db-errors.js';
 import { registerTopologyRoutes } from './topology-routes.js';
+import { loadNetworkModel } from './network-model.js';
+import { registerFlowRoutes } from './flows-routes.js';
+import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
 import { listAlerts } from './alerts.js';
 import { METRICS_RETENTION_HOURS, readActiveAlerts, readMetricHistory } from './monitoring.js';
 import { readLastReport, runReconciliation } from './reconciliation.js';
@@ -355,10 +358,6 @@ api.get('/operations', async (_req, res) => {
   const items = await selectRows<DbOperation>('SELECT * FROM operations ORDER BY cree_le DESC LIMIT 100');
   res.json({ items: items.map((item) => ({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) })), total: items.length });
 });
-api.get('/flows', async (_req, res) => {
-  const items = await selectRows<Record<string, unknown>>('SELECT * FROM regles_flux WHERE etat<>\'supprime\' ORDER BY switch_id,priorite DESC,id');
-  res.json({ items: items.map((item) => ({ ...item, criteres: decoded(item.criteres), actions: decoded(item.actions) })), total: items.length });
-});
 api.get('/policies/templates', (_req, res) => res.json({ items: [{ code: 'isolation', nom: 'Isolation', description: 'Bloque les échanges vers et depuis les machines sélectionnées.' }, { code: 'pare_feu_simple', nom: 'Pare-feu simple', description: 'Autorise ou bloque des protocoles et ports ciblés.' }, { code: 'limitation_debit', nom: 'Limitation de débit', description: 'Limite le débit entrant ou sortant.' }] }));
 
 api.get(['/topology/machines', '/machines'], async (_req, res) => {
@@ -425,42 +424,16 @@ for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['s
   });
 }
 registerTopologyRoutes(api, { problem, selectRows, queueOperation, validIdempotency, redis });
+registerFlowRoutes(api, { problem, selectRows, queueOperation, validIdempotency });
 
-function normalizeRule(rule: RuleSpec): RuleSpec {
-  const criteria = { ...rule.criteres };
-  if ((criteria.ipv4_src || criteria.ipv4_dst || criteria.ip_proto !== undefined || criteria.tcp_src || criteria.tcp_dst || criteria.udp_src || criteria.udp_dst) && criteria.eth_type === undefined) criteria.eth_type = 0x0800;
-  if ((criteria.tcp_src !== undefined || criteria.tcp_dst !== undefined) && criteria.ip_proto === undefined) criteria.ip_proto = 6;
-  if ((criteria.udp_src !== undefined || criteria.udp_dst !== undefined) && criteria.ip_proto === undefined) criteria.ip_proto = 17;
-  return { ...rule, criteres: criteria };
-}
-const protectedConfig = { cidrs: ['127.0.0.0/8', ...config.MANAGEMENT_CIDRS], ports: config.MANAGEMENT_PORTS };
-api.post('/flows/preview', async (req, res) => {
-  const parsed = ruleSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La règle contient des critères ou actions invalides.', { violations: parsed.error.issues });
-  const candidate = normalizeRule(parsed.data);
-  if (!protectsManagement(candidate, protectedConfig)) return problem(res, 409, 'RULE_PROTECTED_MANAGEMENT', 'Cette règle pourrait couper l’accès de gestion.');
-  const existingRows = await selectRows<FlowRowApi>("SELECT id,switch_id,nom,priorite,table_id,criteres,actions FROM regles_flux WHERE switch_id=:switch AND etat<>'supprime' AND statut_sync<>'erreur'", { switch: candidate.switch_id });
-  const existing = existingRows.map((item) => ({ id: String(item.id), switch_id: item.switch_id, nom: item.nom, priorite: item.priorite, table_id: item.table_id, criteres: decoded(item.criteres) ?? {}, actions: decoded(item.actions) ?? [] } as RuleSpec));
-  const conflicts = detectConflicts(candidate, existing);
-  const violations = conflicts.filter((item) => item.severity === 'bloquant'); const warnings = conflicts.filter((item) => item.severity === 'avertissement');
-  return res.json({ regle: candidate, violations, avertissements: warnings, requires_acknowledgement: warnings.length > 0 });
-});
-
+const protectedConfig = flowProtectedConfig;
 type FlowRowApi = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: unknown; actions: unknown };
 type PolicyMachine = { id: string; switch_id: string; adresse_mac: string; nom: string; etat: string };
 async function policyPreview(parametres: { machines: string[]; mode: 'totale' | 'groupe' }): Promise<{ compiled: ReturnType<typeof compileIsolation>; impact: ReturnType<typeof computeImpact>; violations: Array<{ code: string; rules: string[] }> }> {
   const machines = await selectRows<PolicyMachine>('SELECT id,switch_id,adresse_mac,nom,etat FROM machines WHERE id IN (:ids) AND supprime_le IS NULL', { ids: parametres.machines });
   if (machines.length !== parametres.machines.length) throw new Error('MACHINE_NOT_FOUND');
   const compiled = compileIsolation(parametres, machines.map((item) => ({ id: item.id, switch_id: item.switch_id, mac: item.adresse_mac })));
-  const networkMachines = await selectRows<PolicyMachine>('SELECT id,switch_id,adresse_mac,nom,etat FROM machines WHERE supprime_le IS NULL');
-  const switches = await selectRows<{ id: string; statut_sync: string }>('SELECT id,statut_sync FROM switches WHERE supprime_le IS NULL');
-  const links = await selectRows<{ extremite_a_id: string; extremite_b_id: string; etat: string }>("SELECT extremite_a_id,extremite_b_id,etat FROM liens WHERE supprime_le IS NULL AND type='switch_switch'");
-  const flowRows = await selectRows<FlowRowApi>('SELECT id,switch_id,nom,priorite,table_id,criteres,actions FROM regles_flux WHERE etat<>\'supprime\'');
-  const rules: RuleSpec[] = flowRows.map((item) => ({ id: String(item.id), switch_id: item.switch_id, nom: item.nom, priorite: item.priorite, table_id: item.table_id, criteres: decoded(item.criteres) ?? {}, actions: decoded(item.actions) ?? [] } as RuleSpec));
-  const model: NetworkModel = {
-    machines: networkMachines.map((item) => ({ id: item.id, mac: item.adresse_mac, switch_id: item.switch_id, etat: item.etat === 'demarree' ? 'demarree' : 'arretee' })),
-    switches: switches.map((item) => ({ id: item.id, etat: item.statut_sync === 'applique' ? 'actif' : 'deconnecte' })),
-    liens: links.map((item) => ({ a: item.extremite_a_id, b: item.extremite_b_id, etat: item.etat === 'actif' ? 'actif' : 'en_panne' })), regles: rules,
-  };
+  const model = await loadNetworkModel(); const rules = model.regles;
   const after: NetworkModel = { ...model, regles: [...rules, ...compiled.regles] };
   const violations = compiled.regles.filter((rule) => !protectsManagement(rule, protectedConfig)).map((rule) => ({ code: 'RULE_PROTECTED_MANAGEMENT', rules: [rule.nom] }));
   return { compiled, impact: computeImpact(model, after), violations };

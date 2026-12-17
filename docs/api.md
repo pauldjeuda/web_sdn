@@ -43,7 +43,12 @@
 | `POST` | `/api/v1/topology/machines/:id/attach` | operateur | oui | 202 | Rattacher une machine arrêtée à un autre switch. |
 | `PUT` | `/api/v1/topology/positions` | operateur | oui | 200 | Enregistrer les positions des nœuds de la carte. |
 | `POST` | `/api/v1/topology/machines/:id/console` | operateur | non | 200 | Ouvre la console : ticket VNC à usage unique, ou console factice explicite en mode simulé. |
-| `GET` | `/api/v1/flows` | observateur | non | 200 | Règles de circulation voulues. |
+| `GET` | `/api/v1/flows` | observateur | non | 200 | Règles de circulation voulues, avec leur état de synchronisation. |
+| `GET` | `/api/v1/flows/:id` | observateur | non | 200 | Détail d’une règle de circulation. |
+| `POST` | `/api/v1/flows` | operateur | oui | 201 | Crée une règle manuelle en brouillon (conflits bloquants refusés, avertissements à acquitter). |
+| `PATCH` | `/api/v1/flows/:id` | operateur | oui | 200 | Modifie une règle en brouillon. |
+| `DELETE` | `/api/v1/flows/:id` | operateur | oui | 202 | Supprime un brouillon, ou retire une règle appliquée par opération. |
+| `POST` | `/api/v1/flows/:id/apply` | operateur | oui | 202 | Applique une règle brouillon sur le switch (opération). |
 | `POST` | `/api/v1/flows/preview` | operateur | non | 200 | Aperçu d’une règle : conflits et protection de la gestion (RG5). |
 | `GET` | `/api/v1/policies/templates` | observateur | non | 200 | Catalogue des modèles de politiques. |
 | `POST` | `/api/v1/policies/preview` | operateur | non | 200 | Aperçu d’un modèle de politique. |
