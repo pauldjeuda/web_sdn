@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage } from 'node:http';
+import { QueryTypes } from 'sequelize';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { Role } from '@sdn/shared';
 import { app, authenticateSessionCookie, redis } from './app.js';
@@ -6,6 +7,8 @@ import { config } from './config.js';
 import { closeEventPublisher, subscribeSdnEvents, type SdnEvent } from './events.js';
 import { initializeDatabase, sequelize } from './db.js';
 import { operationsQueue } from './jobs.js';
+import { bridgeConsole } from './console-proxy.js';
+import { consoleTicketKey } from './topology-routes.js';
 import { startMetricsCollector } from './monitoring.js';
 
 type ClientState = { socket: WebSocket; cookie: string; userId: string; role: Role; alive: boolean; expiresAt: number };
@@ -28,9 +31,29 @@ async function bootstrap(): Promise<void> {
     }
   });
   const stopMetrics = startMetricsCollector();
+  const consoleSockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false, handleProtocols: (protocols) => protocols.has('binary') ? 'binary' : false });
+  /** Console VNC : origine contrôlée, session valide (rôle opérateur) et ticket à usage unique (GETDEL), lié à l'utilisateur et à la machine. */
+  const handleConsoleUpgrade = async (request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): Promise<void> => {
+    try {
+      if (request.headers.origin !== config.APP_BASE_URL) return denyUpgrade(socket, 403);
+      const authenticated = await authenticateSessionCookie(request.headers.cookie ?? '');
+      if (!authenticated) return denyUpgrade(socket, 401);
+      if (roleRank[authenticated.user.role] < roleRank.operateur) return denyUpgrade(socket, 403);
+      const ticket = new URL(request.url ?? '/', 'http://localhost').searchParams.get('ticket') ?? '';
+      const raw = ticket ? await redis.getdel(consoleTicketKey(ticket)) : null;
+      if (!raw) return denyUpgrade(socket, 401);
+      const grant = JSON.parse(raw) as { user: string; machine: string };
+      if (grant.user !== authenticated.user.id) return denyUpgrade(socket, 403);
+      const [machine] = await sequelize.query<{ nom: string }>('SELECT nom FROM machines WHERE id=:id AND supprime_le IS NULL', { replacements: { id: grant.machine }, type: QueryTypes.SELECT });
+      if (!machine) return denyUpgrade(socket, 404);
+      const upstream = `${config.INFRA_URL.replace(/^http/, 'ws')}/vms/${encodeURIComponent(machine.nom)}/console`;
+      consoleSockets.handleUpgrade(request, socket, head, (webSocket) => { bridgeConsole(webSocket, upstream, config.ADAPTER_TOKEN); });
+    } catch { denyUpgrade(socket, 503); }
+  };
   server.on('upgrade', (request: IncomingMessage, socket, head) => {
     void (async () => {
       const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+      if (pathname === '/ws/console') return void handleConsoleUpgrade(request, socket, head);
       if (pathname !== '/ws') return denyUpgrade(socket, 404);
       if (request.headers.origin !== config.APP_BASE_URL) return denyUpgrade(socket, 403);
       if (clients.size >= 200) return denyUpgrade(socket, 503);
