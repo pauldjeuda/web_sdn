@@ -23,7 +23,8 @@
 ## Vérifications présentes
 
 - `packages/netmodel/test` : Vitest (11 tests unitaires dont 6 `RG5 …`) ; `services/simulator/test` (2) ; `apps/api/test/env-example.test.ts` (3, cohérence `.env.example`/`config.ts`).
-- `npm run test:int` : 43 tests d'intégration de sécurité contre une pile démarrée (pile native, HTTPS).
+- `npm run test:int` : 62 tests d'intégration contre une pile démarrée (pile native, HTTPS) : sécurité (phase 1) et cycle de vie des opérations, verrous, idempotence, alertes, alias (phase 2).
+- `apps/api/test/operation-states.test.ts` (machine d'états RG7/RG8) et `apps/api/test/openapi.test.ts` (registre ↔ OpenAPI ↔ simulateur, `docs/api.md` généré).
 - `apps/web/test/e2e/isolation.spec.mjs` : un parcours Playwright sur Compose simulé, incluant métriques, WebSocket, ouverture/résolution d’alerte, succès, retour arrière et compensation.
 - `npm run check` : lint, typecheck et Vitest.
 - `npm run e2e` : 1 test Playwright réussi.
@@ -32,3 +33,16 @@
 - Les suites Python ont été exécutées dans un venv Python 3.14 ; les versions cibles déclarées (agent 3.12, Ryu 3.9–3.10) restent à vérifier.
 
 La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). Les composants agent/Ryu et les opérations sur KVM/OVS sont explicitement non validés en environnement réel.
+
+## Phase 2 — alignement sur le cahier de conception
+
+| Exigence | Réalisation | Tests |
+|---|---|---|
+| Routes du cahier (`/topology/machines`, `/metrics`, `/alerts?statut=`) | `access.ts` (registre), alias obsolètes `/machines…` avec en-têtes `Deprecation`/`Link` (supprimés en phase 11) | `contrat.int.test.ts` |
+| Idempotency-Key uniforme (mutations) | middleware `applyIdempotency` : rejeu, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_IN_PROGRESS`, secrets masqués | `contrat.int.test.ts` |
+| Machine d'états des opérations (cahier §6.6) | `operation-states.ts`, `worker.ts` (`runOperation`) | `operation-states.test.ts`, `operations.int.test.ts` |
+| RG7 retour arrière | échec → `retour_arriere` → `annulee`, ou `echec` si impossible | `operations.int.test.ts` (`RG7 …`) |
+| RG8 verrou par élément | `locks.ts` (Lua compare-and-delete/renouvellement), `TARGET_BUSY` 409 (API) et `refusee` (worker) | `locks.int.test.ts`, `operations.int.test.ts` (`RG8 …`) |
+| Alertes persistantes (CU3) | table `alertes` (migration 003), `alerts.ts` | `contrat.int.test.ts` |
+| Rétention des métriques 24 h | `monitoring.ts`, `GET /metrics` | e2e, `contrat.int.test.ts` |
+| Contrat OpenAPI unique | `scripts/gen-openapi.ts` → `api.yaml` + `docs/api.md` ; `controller.yaml`/`infra.yaml` complétés | `openapi.test.ts` |

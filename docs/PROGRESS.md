@@ -38,3 +38,7 @@ Voir [`phases/00.md`](phases/00.md). e2e vert sur pile native après correction 
 ## 17 décembre 2026 — Phase 1 (sécurité)
 
 Voir [`phases/01.md`](phases/01.md). Registre de routes et matrice rôle × route, verrouillage, limitation de débit, RG5, HTTPS/HSTS, 43 tests d'intégration verts sur pile native, e2e vert en HTTPS.
+
+## 17 décembre 2026 — Phase 2 (alignement sur le cahier)
+
+Voir [`phases/02.md`](phases/02.md). Machine d'états des opérations, verrous Redis sûrs, Idempotency-Key uniforme, alertes persistantes, rétention 24 h, routes du cahier avec alias, contrat OpenAPI généré. 62 tests d'intégration, 26 tests unitaires et e2e verts sur pile native.

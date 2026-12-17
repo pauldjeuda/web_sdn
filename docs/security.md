@@ -32,6 +32,12 @@
 ## Règle de gestion RG5
 - `protectsManagement` refuse toute règle bloquante (drop ou redirection) qui : recouvre un CIDR de gestion (y compris `0.0.0.0/0`, `/8`), cible un port de gestion, contient une adresse illisible, ou est **trop large** (aucun critère visant une machine, un port d'entrée ou une adresse). CIDR et ports viennent de `MANAGEMENT_CIDRS` / `MANAGEMENT_PORTS`. Tests : `packages/netmodel/test` (`RG5 …`) et `rg5.int.test.ts`.
 
+## Idempotence et verrous (phase 2)
+
+- Toute mutation exige `Idempotency-Key` ; le cache de rejeu (Redis, 24 h) est par utilisateur, lié à l'empreinte méthode + chemin + corps, et **ne conserve jamais** le mot de passe initial d'un compte créé.
+- Les verrous par élément (RG8) utilisent un jeton propre au détenteur : renouvellement et libération par scripts Lua compare-and-pexpire / compare-and-delete, de sorte qu'un verrou expiré puis repris par un tiers n'est jamais supprimé.
+- Le middleware d'authentification ne convertit en 401 que les jetons invalides ; toute autre panne (base, Redis) est une erreur 500 journalisée, pas une fausse « session invalide ».
+
 ## Saisies
 - Validation Zod stricte (champs inconnus refusés), noms de machines contraints par expression régulière, requêtes SQL paramétrées, aucune commande assemblée par concaténation. JSON mal formé → 400, corps > 256 ko → 413, sans trace ni chemin interne. Tests : `saisies.int.test.ts` (XSS, injection SQL/commande, chemin, débordement, mass assignment).
 
