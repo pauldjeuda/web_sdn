@@ -42,3 +42,7 @@ Voir [`phases/01.md`](phases/01.md). Registre de routes et matrice rôle × rout
 ## 17 décembre 2026 — Phase 2 (alignement sur le cahier)
 
 Voir [`phases/02.md`](phases/02.md). Machine d'états des opérations, verrous Redis sûrs, Idempotency-Key uniforme, alertes persistantes, rétention 24 h, routes du cahier avec alias, contrat OpenAPI généré. 62 tests d'intégration, 26 tests unitaires et e2e verts sur pile native.
+
+## 17 décembre 2026 — Phase 3 (topologie CU4)
+
+Voir [`phases/03.md`](phases/03.md). CRUD switchs/liens/machines avec compensation, allocation IP/MAC sans collision, carte React Flow, console (factice en simulé, ticket + pont WS pour le réel). 74 tests d'intégration, 44 unitaires et 2 scénarios e2e verts sur pile native.

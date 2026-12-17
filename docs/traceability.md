@@ -46,3 +46,16 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 | Alertes persistantes (CU3) | table `alertes` (migration 003), `alerts.ts` | `contrat.int.test.ts` |
 | Rétention des métriques 24 h | `monitoring.ts`, `GET /metrics` | e2e, `contrat.int.test.ts` |
 | Contrat OpenAPI unique | `scripts/gen-openapi.ts` → `api.yaml` + `docs/api.md` ; `controller.yaml`/`infra.yaml` complétés | `openapi.test.ts` |
+
+## Phase 3 — CU4 topologie complète
+
+| Exigence | Réalisation | Tests |
+|---|---|---|
+| Créer/supprimer **switchs** | `topology-routes.ts`, `topology-ops.ts` (`creer_switch`, `supprimer_switch` ; refus si non vide) | `topologie.int.test.ts` (`CU4 …`) |
+| Créer/supprimer **liens** (sans doublon ni boucle) | `topology-rules.ts`, opérations `creer_lien`/`supprimer_lien`, ports patch `pa-…`/`pb-…` | `topology-rules.test.ts`, `topologie.int.test.ts` |
+| Supprimer/modifier/rattacher une **machine** | opérations `supprimer_machine`, `modifier_machine` (ressources, rattachement), machine arrêtée exigée | `topologie.int.test.ts` |
+| Suppression **avec compensation** | `compensateTopology` (RG4) ; échec simulé → `annulee` et élément rétabli | `RG7 échec de création de switch…`, `RG7 échec de suppression de machine…` |
+| **Quotas** | 20 machines et 16 switchs par hôte (`QUOTA_EXCEEDED`) | `topologie.int.test.ts`, `env-example.test.ts` |
+| IP/MAC **sans collision** par hôte | `allocation.ts` ; verrou de ligne sur l'hôte ; unicité des éléments actifs (migration 004) | `allocation.test.ts`, `CU4 créations simultanées…` |
+| **React Flow** : positions, glisser-déposer, états en couleur, mini-carte, auto-disposition | `TopologyEditor.tsx`, `topology-layout.ts`, `PUT /topology/positions` | `topology-layout.test.ts`, e2e `topologie.spec.mjs` |
+| **Console** : ticket à usage unique, pont WS authentifié, RBAC ; console factice explicite en simulé | `POST /topology/machines/{id}/console`, `console-proxy.ts`, `/ws/console`, `MachineConsole.tsx` (noVNC) | `console-proxy.test.ts`, `topologie.int.test.ts` (console, RBAC, WS sans ticket), e2e |

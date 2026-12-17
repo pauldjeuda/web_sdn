@@ -9,7 +9,9 @@ Les vérifications ci-dessous restent à réaliser sur un hôte Linux de test di
 - [ ] Flows OpenFlow : appliquer une règle de test et vérifier avec `sudo ovs-ofctl -O OpenFlow13 dump-flows br-int`.
 - [ ] Ryu : rejouer `PYTHONPATH=services/ryu-app pytest services/ryu-app/tests -q` sous Python 3.9–3.10, puis démarrer `ryu-manager --observe-links sdn_platform_app/app.py`, connecter OVS et comparer `/switches`, `/links` et `/switches/<dpid>/stats/ports` aux ports réels.
 - [ ] Meters : appliquer un meter OpenFlow puis inspecter `sudo ovs-ofctl -O OpenFlow13 meter-stats br-int`.
-- [ ] noVNC : démarrer une VM, obtenir un ticket via `/api/v1/machines/{id}/console` et vérifier le proxy WebSocket authentifié.
+- [ ] noVNC : démarrer une VM, obtenir un ticket via `POST /api/v1/topology/machines/{id}/console` (mode `vnc`), ouvrir `/ws/console?ticket=…` depuis la page Topologie et vérifier le pont WebSocket authentifié vers l'agent (`/vms/{nom}/console`, à implémenter en phase 10) ; vérifier qu'un ticket ne sert qu'une fois et expire après 30 s.
+- [ ] Liens entre switchs : vérifier que `PUT /infra/links/{nom}` crée bien deux ports patch OVS appairés (`pa-…`/`pb-…`) et que le contrôleur os-ken découvre le lien (LLDP).
+- [ ] Création/suppression de bridge avec DPID imposé (`PUT/DELETE /infra/bridges/{nom}`, `other-config:datapath-id`) et rattachement d'une VM à chaud (`PUT/DELETE /infra/vms/{nom}/attachment`).
 - [ ] mTLS : lancer `scripts/real/gen-certs.sh`, configurer client/serveur puis vérifier le handshake avec `openssl s_client`.
 - [ ] Performance réelle : ajouter/valider le script de mesure, puis mesurer le p95 des opérations après déploiement ; cible < 5 000 ms.
 - [ ] Multi-hôtes : vérifier les tunnels VXLAN/GRE avec `ip -d link show type vxlan` et `ip -d link show type gre` après implémentation du pilote.
