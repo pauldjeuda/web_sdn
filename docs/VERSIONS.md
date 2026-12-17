@@ -18,7 +18,9 @@ Référence relevée le 11 novembre 2026. Les versions directes sont épinglées
 | MySQL | 8.4.7 |
 | Redis | 7.4.3 |
 | Python agent | 3.12.12 |
-| FastAPI | 0.121.0 |
-| Ryu | 4.34 (Python 3.9–3.10 uniquement) |
+| FastAPI | 0.168.2 |
+| Ryu | 4.34 (Python 3.9–3.10 uniquement) — à remplacer par os-ken, voir ADR-003 |
+| ws | 8.23.3 |
+| pytest | 9.2.0 |
 
 Node 24 est une branche LTS ; React 19 et Express 5 sont documentés comme versions stables par leurs éditeurs. Pour une mise à jour, vérifier les notes officielles de Node, React, Express, Vite, MySQL, Redis et Ryu, puis verrouiller à nouveau les dépendances avec le lockfile.

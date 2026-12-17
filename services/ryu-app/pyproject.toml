@@ -5,4 +5,4 @@ requires-python = ">=3.9,<3.11"
 dependencies = ["ryu==4.34"]
 
 [project.optional-dependencies]
-dev = ["pytest==8.4.2"]
+dev = ["pytest==9.2.0"]
