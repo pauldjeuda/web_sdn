@@ -34,3 +34,7 @@ Les composants libvirt/OVS/Ryu n’ont pas été validés sur un hôte réel. Ne
 ## 17 décembre 2026 — Phase 0 (base saine)
 
 Voir [`phases/00.md`](phases/00.md). e2e vert sur pile native après correction du simulateur ; `npm audit` à 0 ; cahiers extraits dans `docs/cahiers/`. Docker non revérifié dans cet environnement (proxy TLS).
+
+## 17 décembre 2026 — Phase 1 (sécurité)
+
+Voir [`phases/01.md`](phases/01.md). Registre de routes et matrice rôle × route, verrouillage, limitation de débit, RG5, HTTPS/HSTS, 43 tests d'intégration verts sur pile native, e2e vert en HTTPS.

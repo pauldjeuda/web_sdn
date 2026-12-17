@@ -1,11 +1,11 @@
 # Traçabilité
 
-État au 11 novembre 2026. « Partiel » signifie que le socle ou un parcours représentatif existe, sans couvrir toute l’exigence du prompt.
+État au 17 décembre 2026 (mis à jour en phase 1 pour BF1, BF2, RG1, RG2, RG5, RG6). « Partiel » signifie que le socle ou un parcours représentatif existe, sans couvrir toute l’exigence du prompt.
 
 | Exigence | Fichiers principaux | État et vérification |
 |---|---|---|
-| BF1 Authentification | `apps/api/src/app.ts`, `apps/api/src/db.ts` | Partiel : JWT RS256, argon2id, cookies, CSRF, changement de mot de passe et limitation de connexion. Matrice complète de sécurité et renouvellement de session à faire. |
-| BF2 Rôles | `apps/api/src/app.ts`, `apps/web/src/App.tsx` | Partiel : contrôle hiérarchique, gestion de comptes et protection du dernier administrateur ; tests rôle × route à faire. |
+| BF1 Authentification | `apps/api/src/app.ts`, `apps/api/src/access.ts`, `apps/api/src/ratelimit.ts` | Fait côté API (phase 1) : JWT RS256, argon2id, cookies, CSRF, verrouillage avant mot de passe, limitation par IP/compte, révocation de session. Tests : `auth.int.test.ts`. Renouvellement glissant de session non fait. |
+| BF2 Rôles | `apps/api/src/access.ts`, `apps/web/src/App.tsx` | Fait côté API (phase 1) : registre unique, matrice rôle × route testée (`access.int.test.ts`). Masquage des actions par rôle dans l'interface non testé (phase 11). |
 | BF3 Topologie | `apps/api/src/app.ts`, `services/simulator/src/server.ts` | Partiel : lecture comparant état voulu et observé. CRUD complet des hôtes, switches et liens à faire. |
 | BF4 Visualisation en direct | `apps/web/src/App.tsx`, `apps/api/src/server.ts`, `apps/api/src/events.ts` | Partiel : SVG local, rafraîchissement périodique et événements WebSocket authentifiés pour métriques, alertes, topologie et opérations. React Flow et édition du graphe restent à faire. |
 | BF5 Machines | `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `services/simulator/src/server.ts` | Partiel : création, démarrage, arrêt et probe simulés ; la console retourne 409 en mode simulé. Console noVNC réelle et scénarios d’erreur supplémentaires à faire. |
@@ -17,12 +17,13 @@
 | BF11 Audit | `apps/api/src/audit.ts`, `apps/api/src/migrate.ts`, `docker/mysql/001-schema.sql` | Partiel : journal append-only, déclencheurs, privilèges MySQL et vérification de chaîne ; tests de sécurité de modification et de falsification à faire. Parcours E2E de vérification réussi. |
 | BF12 Resynchronisation | `apps/api/src/reconciliation.ts`, `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `apps/web/src/App.tsx` | Partiel : comparaison périodique et manuelle, rapport Redis, marquage des écarts, alerte `DRIFT_DETECTED`, réparation des machines/flux gérés et remise des flux après redémarrage contrôleur. Correction des switches/liens, détection de reconnexion par switch et tests de pannes supplémentaires à faire. |
 | CU1–CU9 | `apps/web/src/App.tsx`, `apps/api/src/app.ts` | Partiel : certaines pages et le parcours E2E machine/isolation/annulation sont fonctionnels ; tous les parcours utilisateur du prompt ne sont pas couverts. |
-| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | Partiel : authentification, rôles, idempotence, verrous, compensation, protection de gestion et audit implémentés par endroits ; réconciliation et un test nommé pour chaque règle restent à faire. |
+| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/access.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | RG1 : testée (phase 1). RG2 : testée (phase 1). RG5 : testée (phase 1, `RG5 …`). RG6 : refus d'accès et échecs de connexion journalisés ; falsification à tester (phase 8). RG3, RG4, RG7, RG8 : implémentées par endroits, tests nommés à venir (phases 2, 6, 9). |
 | BNF sécurité, performance, fiabilité, utilisabilité | configuration, Compose, API, UI et scripts | Partiel : secrets locaux ignorés par Git, images Node non-root et plusieurs protections applicatives ; audits complets, mesure p95 < 5 s, charge, accessibilité et couverture ≥ 80 % à faire. |
 
 ## Vérifications présentes
 
-- `packages/netmodel/test` : Vitest (5 tests unitaires).
+- `packages/netmodel/test` : Vitest (11 tests unitaires dont 6 `RG5 …`) ; `services/simulator/test` (2) ; `apps/api/test/env-example.test.ts` (3, cohérence `.env.example`/`config.ts`).
+- `npm run test:int` : 43 tests d'intégration de sécurité contre une pile démarrée (pile native, HTTPS).
 - `apps/web/test/e2e/isolation.spec.mjs` : un parcours Playwright sur Compose simulé, incluant métriques, WebSocket, ouverture/résolution d’alerte, succès, retour arrière et compensation.
 - `npm run check` : lint, typecheck et Vitest.
 - `npm run e2e` : 1 test Playwright réussi.
