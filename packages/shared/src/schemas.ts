@@ -72,6 +72,9 @@ export const ruleSchema = z.object({
   actions: z.array(actionSchema).min(1).max(8),
 }).strict();
 
+export const createRuleSchema = ruleSchema.extend({ acknowledgeWarnings: z.boolean().default(false) }).strict();
+export const updateRuleSchema = ruleSchema.omit({ switch_id: true }).extend({ acknowledgeWarnings: z.boolean().default(false) }).strict();
+
 export const createSwitchSchema = z.object({
   hote_id: uuidSchema,
   nom: z.string().regex(/^[a-z][a-z0-9_-]{1,14}$/, 'Nom de 2 à 15 caractères : minuscules, chiffres, - et _.'),

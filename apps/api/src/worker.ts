@@ -17,9 +17,9 @@ type OperationRow = {
   etat_precedent: Record<string, unknown> | string | null; etapes: Array<Record<string, unknown>> | string;
   statut: string; auteur_id: string; auteur_email?: string; operation_parente_id: string | null;
 };
-type FlowRow = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: Record<string, unknown> | string; actions: Array<Record<string, unknown>> | string; etat: string; statut_sync: string };
+import { applyFlowOperation, compensateFlowOperation, isFlowType, lockTargetsFlow, validateFlow, verifyFlowOperation } from './flows-ops.js';
 import { applyTopology, compensateTopology, isTopologyType, lockTargetsTopology, validateTopology, verifyTopology } from './topology-ops.js';
-import { RefusedError, jsonObject, rows, machineById, inspect, waitForVm, putMachine, type MachineRow } from './infra-helpers.js';
+import { RefusedError, jsonObject, rows, machineById, inspect, waitForVm, putMachine, applyFlow, deleteFlowSafe, type FlowRow, type MachineRow } from './infra-helpers.js';
 const lockStore = await import('ioredis').then(({ Redis }) => new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 }));
 const activeOperationStatuses: readonly string[] = ACTIVE_STATUSES;
 
@@ -48,15 +48,6 @@ async function saveOperation(item: OperationRow, status: OperationStatus, step?:
   if (status === 'appliquee') await publishSdnEvent({ type: 'topology.changed', minimum_role: 'observateur', data: { version: Date.now(), changes: [{ type: item.cible_type, id: item.cible_id, op: item.type }] } });
   item.statut = status;
   item.etapes = steps;
-}
-async function applyFlow(flow: FlowRow): Promise<void> {
-  const rule = { id: String(flow.id), switch_id: flow.switch_id, nom: flow.nom, priorite: flow.priorite, table_id: flow.table_id, criteres: jsonObject(flow.criteres) ?? {}, actions: jsonObject(flow.actions) ?? [] };
-  const [switchRow] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
-  if (!switchRow) throw new Error('SWITCH_NOT_FOUND');
-  await controllerClient.request(`/switches/${switchRow.dpid}/flows/${cookieForRule(flow.id)}`, { method: 'PUT', body: JSON.stringify({ table_id: flow.table_id, priority: flow.priorite, match: rule.criteres, actions: rule.actions }) });
-  const observed = await controllerClient.request<Array<{ cookie: string }>>(`/switches/${switchRow.dpid}/flows`);
-  if (!observed.some((candidate) => candidate.cookie.toLowerCase() === cookieForRule(flow.id).toLowerCase())) throw new Error('VERIFICATION_FAILED:flow_missing');
-  await sequelize.query("UPDATE regles_flux SET etat='applique', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
 }
 
 async function applyMachine(item: OperationRow, params: Record<string, unknown>): Promise<void> {
@@ -94,11 +85,6 @@ async function compensateMachine(item: OperationRow): Promise<boolean> {
   return true;
 }
 
-async function deleteFlowSafe(flow: FlowRow): Promise<void> {
-  const [sw] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
-  if (sw) await controllerClient.request(`/switches/${sw.dpid}/flows/${cookieForRule(flow.id)}`, { method: 'DELETE' }).catch((error: unknown) => { if (!(error instanceof Error && error.message === 'ADAPTER_404')) throw error; });
-  await sequelize.query("UPDATE regles_flux SET etat='supprime', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
-}
 async function policyFlows(params: Record<string, unknown>): Promise<FlowRow[]> {
   return rows<FlowRow>("SELECT * FROM regles_flux WHERE instance_politique_id=:instance AND etat<>'supprime' ORDER BY id", { instance: String(params.instance_id) });
 }
@@ -181,6 +167,7 @@ async function processReconciliation(params: Record<string, unknown>): Promise<v
 
 async function lockKeysFor(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {
   if (isTopologyType(item.type)) return (await lockTargetsTopology(item)).map(([type, id]) => lockKey(type, id));
+  if (isFlowType(item.type)) return (await lockTargetsFlow(item)).map(([type, id]) => lockKey(type, id));
   if (item.type === 'appliquer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
   if (item.type === 'reconcilier') return [lockKey('hotes', item.cible_id)];
   return [lockKey(item.cible_type, item.cible_id)];
@@ -188,6 +175,7 @@ async function lockKeysFor(item: OperationRow, params: Record<string, unknown>):
 /** Validation (RG3, avant application) : toute cause de refus lève RefusedError. */
 async function validate(item: OperationRow, params: Record<string, unknown>): Promise<void> {
   if (isTopologyType(item.type)) return validateTopology(item);
+  if (isFlowType(item.type)) return validateFlow(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) {
     if (!(await machineById(item.cible_id).catch(() => null))) throw new RefusedError('MACHINE_NOT_FOUND');
   } else if (item.type === 'appliquer_modele') {
@@ -203,6 +191,7 @@ async function validate(item: OperationRow, params: Record<string, unknown>): Pr
 }
 async function apply(item: OperationRow, params: Record<string, unknown>): Promise<void> {
   if (isTopologyType(item.type)) return applyTopology(item);
+  if (isFlowType(item.type)) return applyFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return applyMachine(item, params);
   if (item.type === 'appliquer_modele') return applyPolicy(params);
   if (item.type === 'annuler') return processRollback(item, params);
@@ -210,11 +199,13 @@ async function apply(item: OperationRow, params: Record<string, unknown>): Promi
 }
 async function verify(item: OperationRow, params: Record<string, unknown>): Promise<void> {
   if (isTopologyType(item.type)) return verifyTopology(item);
+  if (isFlowType(item.type)) return verifyFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return verifyMachine(item, params);
   if (item.type === 'appliquer_modele') return verifyPolicy(params);
 }
 async function compensate(item: OperationRow, params: Record<string, unknown>): Promise<boolean> {
   if (isTopologyType(item.type)) return compensateTopology(item);
+  if (isFlowType(item.type)) return compensateFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return compensateMachine(item);
   if (item.type === 'appliquer_modele') return compensatePolicy(params);
   return false; // annuler, reconcilier : rien à rétablir automatiquement

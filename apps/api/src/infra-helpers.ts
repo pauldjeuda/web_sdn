@@ -1,6 +1,7 @@
 import { QueryTypes } from 'sequelize';
 import { sequelize } from './db.js';
-import { infraClient } from './integrations.js';
+import { cookieForRule } from '@sdn/netmodel';
+import { controllerClient, infraClient } from './integrations.js';
 
 export type MachineRow = { id: string; hote_id: string; switch_id: string | null; nom: string; etat: string; vcpu: number; memoire_mo: number; disque_go: number; image: string; adresse_mac: string; adresse_ip: string | null; port_ovs: string | null; dpid: string | null; switch_nom: string | null };
 export type SimInspect = { bridges: Array<{ name: string; dpid: string; ports: Array<{ name: string; peer?: string }> }>; vms: Array<{ id: string; name: string; state: string; bridge: string | null; mac: string; vcpu: number; memoire_mo: number }> };
@@ -35,3 +36,20 @@ export async function putMachine(machine: MachineRow): Promise<void> {
   await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}`, { method: 'PUT', body: JSON.stringify({ id: machine.id, bridge: machine.switch_nom, mac: machine.adresse_mac, ip: machine.adresse_ip, vcpu: machine.vcpu, memoire_mo: machine.memoire_mo, disque_go: machine.disque_go, image: machine.image, port_name: machine.port_ovs ?? `v-${machine.nom}` }) });
 }
 
+
+export type FlowRow = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: Record<string, unknown> | string; actions: Array<Record<string, unknown>> | string; etat: string; statut_sync: string };
+export async function applyFlow(flow: FlowRow): Promise<void> {
+  const rule = { id: String(flow.id), switch_id: flow.switch_id, nom: flow.nom, priorite: flow.priorite, table_id: flow.table_id, criteres: jsonObject(flow.criteres) ?? {}, actions: jsonObject(flow.actions) ?? [] };
+  const [switchRow] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
+  if (!switchRow) throw new Error('SWITCH_NOT_FOUND');
+  await controllerClient.request(`/switches/${switchRow.dpid}/flows/${cookieForRule(flow.id)}`, { method: 'PUT', body: JSON.stringify({ table_id: flow.table_id, priority: flow.priorite, match: rule.criteres, actions: rule.actions }) });
+  const observed = await controllerClient.request<Array<{ cookie: string }>>(`/switches/${switchRow.dpid}/flows`);
+  if (!observed.some((candidate) => candidate.cookie.toLowerCase() === cookieForRule(flow.id).toLowerCase())) throw new Error('VERIFICATION_FAILED:flow_missing');
+  await sequelize.query("UPDATE regles_flux SET etat='applique', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
+}
+
+export async function deleteFlowSafe(flow: FlowRow): Promise<void> {
+  const [sw] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
+  if (sw) await controllerClient.request(`/switches/${sw.dpid}/flows/${cookieForRule(flow.id)}`, { method: 'DELETE' }).catch((error: unknown) => { if (!(error instanceof Error && error.message === 'ADAPTER_404')) throw error; });
+  await sequelize.query("UPDATE regles_flux SET etat='supprime', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
+}

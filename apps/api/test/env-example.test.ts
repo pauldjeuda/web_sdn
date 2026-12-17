@@ -23,7 +23,7 @@ describe('configuration : .env.example et config.ts sont cohérents', () => {
     expect(different).toEqual([]);
   });
   it('RG5 les ports et CIDR de gestion viennent de la configuration, pas d’une constante du code', () => {
-    const app = readFileSync(resolve(root, 'apps/api/src/app.ts'), 'utf8');
+    const app = readFileSync(resolve(root, 'apps/api/src/flows-ops.ts'), 'utf8');
     expect(app).toContain('config.MANAGEMENT_CIDRS'); expect(app).toContain('config.MANAGEMENT_PORTS');
     expect(app).not.toMatch(/ports:\s*\[22/);
   });
