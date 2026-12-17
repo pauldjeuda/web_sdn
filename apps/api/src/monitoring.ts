@@ -149,7 +149,7 @@ export async function readActiveAlerts(): Promise<ActiveAlert[]> {
   return Object.values(values).map((item) => JSON.parse(item) as ActiveAlert).sort((a, b) => a.ouverte_le.localeCompare(b.ouverte_le));
 }
 
-export function startMetricsCollector(intervalMs = 15_000): () => Promise<void> {
+export function startMetricsCollector(intervalMs = config.METRICS_INTERVAL_SEC * 1000): () => Promise<void> {
   let stopped = false;
   let running = false;
   const collect = async (): Promise<void> => {

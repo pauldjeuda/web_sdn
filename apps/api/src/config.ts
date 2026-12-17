@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { parseCidr } from '@sdn/netmodel';
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  APP_BASE_URL: z.url().default('http://localhost:8080'),
+  APP_BASE_URL: z.url().default('https://localhost:8443'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   INFRA_MODE: z.enum(['simulated', 'real']).default('simulated'),
   CONTROLLER_URL: z.url().default('http://localhost:9000/controller'),
@@ -12,10 +13,23 @@ const schema = z.object({
   JWT_PUBLIC_KEY_PATH: z.string().min(1).default('./keys/jwt.pub'),
   JWT_TTL_MINUTES: z.coerce.number().int().positive().default(30),
   SESSION_ABSOLUTE_HOURS: z.coerce.number().positive().default(8),
-  COOKIE_SECURE: z.enum(['true', 'false']).default('false'),
+  COOKIE_SECURE: z.enum(['true', 'false']).default('true'),
   LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
   LOGIN_LOCK_MINUTES: z.coerce.number().int().positive().default(15),
-  RECONCILE_INTERVAL_SEC: z.coerce.number().int().min(30).max(86400).default(300),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+  MANAGEMENT_CIDRS: z.string().default('10.20.0.0/16').transform((value) => value.split(',').map((item) => item.trim()).filter(Boolean))
+    .refine((items) => items.length > 0 && items.every((item) => parseCidr(item) !== undefined), { message: 'MANAGEMENT_CIDRS : liste de CIDR IPv4 séparés par des virgules.' }),
+  MANAGEMENT_PORTS: z.string().default('22,443,3000,6653,8080,8443').transform((value) => value.split(',').map((item) => Number(item.trim())))
+    .refine((items) => items.length > 0 && items.every((port) => Number.isInteger(port) && port >= 1 && port <= 65535), { message: 'MANAGEMENT_PORTS : liste de ports 1-65535 séparés par des virgules.' }),
+  RATE_LIMIT_LOGIN_IP_MAX: z.coerce.number().int().positive().default(30),
+  RATE_LIMIT_LOGIN_ACCOUNT_MAX: z.coerce.number().int().positive().default(10),
+  RATE_LIMIT_LOGIN_WINDOW_SEC: z.coerce.number().int().positive().default(900),
+  RATE_LIMIT_API_PER_MIN: z.coerce.number().int().positive().default(300),
+  RATE_LIMIT_MUTATIONS_PER_MIN: z.coerce.number().int().positive().default(60),
+  ADAPTER_TIMEOUT_MS: z.coerce.number().int().min(100).max(120000).default(10000),
+  MAX_MACHINES_PER_HOST: z.coerce.number().int().positive().default(20),
+  METRICS_INTERVAL_SEC: z.coerce.number().int().min(1).max(3600).default(15),
+  RECONCILE_INTERVAL_SEC: z.coerce.number().int().min(30).max(86400).default(30),
   AUTO_CORRECT_DRIFT: z.enum(['true', 'false']).default('false'),
   AUTO_RESYNC_ON_RECONNECT: z.enum(['true', 'false']).default('true'),
   REDIS_URL: z.url().default('redis://localhost:6379'),

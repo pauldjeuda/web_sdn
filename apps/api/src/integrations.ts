@@ -3,7 +3,7 @@ import { config } from './config.js';
 export class AdapterClient {
   constructor(private readonly baseUrl: string) {}
   async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 10_000);
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), config.ADAPTER_TIMEOUT_MS);
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {
         ...init, signal: controller.signal,

@@ -10,6 +10,8 @@ import { z } from 'zod';
 import { computeImpact, compileIsolation, cookieForRule, detectConflicts, protectsManagement, type NetworkModel, type RuleSpec } from '@sdn/netmodel';
 import { changePasswordSchema, createMachineSchema, createUserSchema, loginSchema, policyRequestSchema, ruleSchema, updateUserSchema, type Role } from '@sdn/shared';
 import { appendAudit, listAudit, verifyAuditChain } from './audit.js';
+import { digest, hit } from './ratelimit.js';
+import { expressRouteKeys, findRoute, isMutation, roleAllows } from './access.js';
 import { config } from './config.js';
 import { sequelize, User } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
@@ -30,6 +32,7 @@ const privateKey = readKey(config.JWT_PRIVATE_KEY_PATH, 'Clé privée JWT');
 const publicKey = readKey(config.JWT_PUBLIC_KEY_PATH, 'Clé publique JWT');
 const dummyPasswordHash = await argon2.hash('compte-inexistant-ne-peut-pas-se-connecter', { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
 app.disable('x-powered-by');
+app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'", 'ws:', 'wss:'], frameAncestors: ["'none'"] } }, ...(config.NODE_ENV === 'production' ? { hsts: { maxAge: 31_536_000, includeSubDomains: true } } : { hsts: false }), referrerPolicy: { policy: 'no-referrer' } }));
 app.use(express.json({ limit: '256kb', strict: true }));
 app.use((req, res, next) => {
@@ -46,15 +49,21 @@ app.use((req, res, next) => {
 });
 app.use('/api/v1', async (req, res, next) => {
   try {
-    if (req.path === '/health' || req.path === '/ready' || req.path === '/version' || req.path === '/auth/csrf' || req.path === '/auth/login') {
+    const spec = findRoute(req.method, req.path);
+    if (!spec) return problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.');
+    if (spec.access === 'public') {
       if (req.path === '/auth/login') {
         const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
         if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
-        const key = `rate:login:${req.ip ?? 'unknown'}`;
         try {
-          if (redis.status === 'wait') await redis.connect();
-          const hits = await redis.incr(key); if (hits === 1) await redis.expire(key, 900);
-          if (hits > 10) { res.setHeader('Retry-After', '900'); return problem(res, 429, 'RATE_LIMITED', 'Trop de tentatives. Réessayez plus tard.'); }
+          const byIp = await hit(redis, `login:ip:${req.ip ?? 'inconnue'}`, config.RATE_LIMIT_LOGIN_IP_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC);
+          const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : '';
+          const byAccount = email ? await hit(redis, `login:compte:${digest(email)}`, config.RATE_LIMIT_LOGIN_ACCOUNT_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC) : { allowed: true, retryAfterSec: 0 };
+          if (!byIp.allowed || !byAccount.allowed) {
+            res.setHeader('Retry-After', String(Math.max(byIp.retryAfterSec, byAccount.retryAfterSec)));
+            await appendAudit({ authorEmail: email || 'inconnu', action: 'auth.rate_limited', targetType: 'utilisateur', targetId: email || 'inconnu', result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' });
+            return problem(res, 429, 'RATE_LIMITED', 'Trop de tentatives. Réessayez plus tard.');
+          }
         } catch { return problem(res, 503, 'ADAPTER_UNAVAILABLE', 'Le service de session est indisponible.'); }
       }
       return next();
@@ -65,10 +74,24 @@ app.use('/api/v1', async (req, res, next) => {
     const user = await User.findByPk(claims.sub);
     if (!user || user.etat !== 'actif' || user.tokenVersion !== claims.tv) return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session expirée.');
     req.user = user;
-    if (user.doitChangerMotDePasse && !req.path.startsWith('/auth/change-password') && !req.path.startsWith('/auth/logout') && !req.path.startsWith('/auth/me')) return problem(res, 403, 'AUTH_PASSWORD_CHANGE_REQUIRED', 'Changez votre mot de passe pour continuer.');
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (!roleAllows(user.role, spec.access)) {
+      await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'acces.refuse', targetType: 'route', targetId: `${req.method} ${req.path}`.slice(0, 190), result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '', after: { role: user.role, requis: spec.access } });
+      return problem(res, 403, 'FORBIDDEN_ROLE', 'Votre rôle ne permet pas cette action.');
+    }
+    if (user.doitChangerMotDePasse && !spec.passwordChangeAllowed) return problem(res, 403, 'AUTH_PASSWORD_CHANGE_REQUIRED', 'Changez votre mot de passe pour continuer.');
+    if (isMutation(req.method)) {
       const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
       if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
+    }
+    const limits: Array<[string, number]> = [[`api:${user.id}`, config.RATE_LIMIT_API_PER_MIN]];
+    if (isMutation(req.method)) limits.push([`mut:${user.id}`, config.RATE_LIMIT_MUTATIONS_PER_MIN]);
+    for (const [key, max] of limits) {
+      const result = await hit(redis, key, max, 60);
+      if (!result.allowed) {
+        res.setHeader('Retry-After', String(result.retryAfterSec));
+        if (result.count === max + 1) await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'api.rate_limited', targetType: 'route', targetId: `${req.method} ${req.path}`.slice(0, 190), result: 'refus', ip: req.ip ?? '' });
+        return problem(res, 429, 'RATE_LIMITED', 'Trop de requêtes. Réessayez dans quelques instants.');
+      }
     }
     next();
   } catch { return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session invalide.'); }
@@ -80,13 +103,6 @@ function problem(res: Response, status: number, code: string, detail: string, ex
 function parseCookies(header: string): Record<string, string> { return Object.fromEntries(header.split(';').map((part) => part.trim().split('=').map(decodeURIComponent)).filter((pair) => pair.length === 2) as [string, string][]); }
 function safeEqual(left: string, right: string): boolean { const a = createHash('sha256').update(left).digest(); const b = createHash('sha256').update(right).digest(); return timingSafeEqual(a, b); }
 function userDto(user: User): Record<string, unknown> { return { id: user.id, nom: user.nom, email: user.email, role: user.role, doit_changer_mot_de_passe: user.doitChangerMotDePasse }; }
-function requireRole(minimum: Role) {
-  const level: Record<Role, number> = { observateur: 0, operateur: 1, administrateur: 2 };
-  return (req: Request, res: Response, next: NextFunction): void => {
-    if (!req.user || level[req.user.role] < level[minimum]) { problem(res, 403, 'FORBIDDEN_ROLE', 'Votre rôle ne permet pas cette action.'); return; }
-    next();
-  };
-}
 type DbOperation = { id: string; type: string; cible_type: string; cible_id: string; parametres: unknown; etat_precedent: unknown; etapes: unknown; statut: string; annulee_par_id: string | null; operation_parente_id: string | null; cree_le: Date; debut: Date; fin: Date | null; duree_ms: number | null; erreur: unknown };
 type DbMachine = { id: string; hote_id: string; switch_id: string; nom: string; etat: string; vcpu: number; memoire_mo: number; disque_go: number; image: string; adresse_mac: string; adresse_ip: string | null; port_ovs: string | null; statut_sync: string; version: number; switch_nom?: string; dpid?: string };
 async function selectRows<T extends object>(sql: string, replacements: Record<string, unknown> = {}): Promise<T[]> {
@@ -142,27 +158,38 @@ api.get('/ready', async (_req, res) => {
 });
 api.get('/version', (_req, res) => res.json({ name: 'sdn-platform-api', version: '0.1.0' }));
 api.get('/auth/csrf', (_req, res) => { const value = randomBytes(32).toString('hex'); const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : ''; res.append('Set-Cookie', `sdn_csrf=${value}; SameSite=Strict; Path=/${secure}`); res.json({ csrfToken: value }); });
+const lockedMessage = (until: Date): string => `Compte verrouillé jusqu’au ${until.toISOString()}.`;
 api.post('/auth/login', async (req, res) => {
   const parsed = loginSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Vérifiez votre adresse et votre mot de passe.');
-  const user = await User.findOne({ where: { email: parsed.data.email.toLowerCase() } });
+  const email = parsed.data.email.toLowerCase();
+  const user = await User.findOne({ where: { email } });
+  const audit = (action: string, result: 'succes' | 'refus', extra: Record<string, unknown> = {}): Promise<void> => appendAudit({ authorId: user?.id ?? null, authorEmail: email, action, targetType: 'utilisateur', targetId: user?.id ?? email, result, ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '', ...extra });
+  // RG1/CU1 : le verrou est vérifié AVANT le mot de passe. Pendant le blocage, la réponse est la même quel que soit le mot de passe.
+  if (user && user.etat === 'actif' && user.verrouilleJusqua && user.verrouilleJusqua.getTime() > Date.now()) {
+    try { await argon2.verify(user.motDePasseHash, parsed.data.password); } catch { /* temps constant : le résultat est ignoré */ }
+    await audit('auth.login_blocked', 'refus');
+    return problem(res, 423, 'AUTH_ACCOUNT_LOCKED', lockedMessage(user.verrouilleJusqua));
+  }
+  if (user && user.verrouilleJusqua && user.verrouilleJusqua.getTime() <= Date.now()) { user.tentativesEchec = 0; user.verrouilleJusqua = null; await user.save(); }
   const hash = user?.motDePasseHash ?? dummyPasswordHash;
   let valid = false; try { valid = await argon2.verify(hash, parsed.data.password); } catch { valid = false; }
   if (!user || user.etat !== 'actif' || !valid) {
+    let locked = false;
     if (user && user.etat === 'actif') {
       user.tentativesEchec += 1;
-      if (user.tentativesEchec >= config.LOGIN_MAX_FAILURES) user.verrouilleJusqua = new Date(Date.now() + config.LOGIN_LOCK_MINUTES * 60_000);
+      if (user.tentativesEchec >= config.LOGIN_MAX_FAILURES) { user.verrouilleJusqua = new Date(Date.now() + config.LOGIN_LOCK_MINUTES * 60_000); locked = true; }
       await user.save();
     }
-    await appendAudit({ authorId: user?.id ?? null, authorEmail: parsed.data.email.toLowerCase(), action: 'auth.login_failed', targetType: 'utilisateur', targetId: user?.id ?? parsed.data.email, result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' });
+    await audit('auth.login_failed', 'refus', locked ? { after: { verrouille_jusqua: user?.verrouilleJusqua?.toISOString() } } : {});
+    if (locked && user?.verrouilleJusqua) return problem(res, 423, 'AUTH_ACCOUNT_LOCKED', lockedMessage(user.verrouilleJusqua));
     return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Adresse ou mot de passe incorrect.');
   }
-  if (user.verrouilleJusqua && user.verrouilleJusqua.getTime() > Date.now()) return problem(res, 423, 'AUTH_ACCOUNT_LOCKED', `Compte verrouillé jusqu’au ${user.verrouilleJusqua.toISOString()}.`);
   user.tentativesEchec = 0; user.verrouilleJusqua = null; user.derniereConnexion = new Date(); await user.save();
-  await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'auth.login', targetType: 'utilisateur', targetId: user.id, ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' });
+  await audit('auth.login', 'succes');
   setSession(res, user); return res.json({ user: userDto(user) });
 });
 api.get('/auth/me', (req, res) => res.json({ user: userDto(req.user as User) }));
-api.post('/auth/logout', async (req, res) => { const user = req.user as User; await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'auth.logout', targetType: 'utilisateur', targetId: user.id, ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' }); const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : ''; res.append('Set-Cookie', `sdn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`); res.json({ ok: true }); });
+api.post('/auth/logout', async (req, res) => { const user = req.user as User; user.tokenVersion += 1; await user.save(); await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'auth.logout', targetType: 'utilisateur', targetId: user.id, ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' }); const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : ''; res.append('Set-Cookie', `sdn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`); res.json({ ok: true }); });
 api.post('/auth/change-password', async (req, res) => {
   const parsed = changePasswordSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Le nouveau mot de passe doit contenir au moins 12 caractères.');
@@ -232,14 +259,14 @@ api.get('/reconciliation', async (_req, res) => {
   try { res.json({ rapport: await readLastReport() }); }
   catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Rapport de réconciliation indisponible.' }); }
 });
-api.post('/reconciliation/run', requireRole('operateur'), async (req, res) => {
+api.post('/reconciliation/run', async (req, res) => {
   try {
     const report = await runReconciliation();
     await appendAudit({ authorId: req.user?.id ?? null, authorEmail: req.user?.email ?? 'systeme@sdn.local', action: 'reconciliation.run', targetType: 'hotes', targetId: report.host_id, after: { report_id: report.id, ecarts: report.total } });
     return res.status(202).json({ status: 'terminee', rapport: report });
   } catch (error) { return res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: error instanceof Error ? error.message : 'Réconciliation indisponible.' }); }
 });
-api.post('/reconciliation/fix', requireRole('operateur'), async (req, res) => {
+api.post('/reconciliation/fix', async (req, res) => {
   const key = validIdempotency(req);
   if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
   const report = await readLastReport();
@@ -248,7 +275,7 @@ api.post('/reconciliation/fix', requireRole('operateur'), async (req, res) => {
   const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id }, idempotencyKey: key });
   return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
 });
-api.get('/operations', requireRole('operateur'), async (_req, res) => {
+api.get('/operations', async (_req, res) => {
   const items = await selectRows<DbOperation>('SELECT * FROM operations ORDER BY cree_le DESC LIMIT 100');
   res.json({ items: items.map((item) => ({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) })), total: items.length });
 });
@@ -262,7 +289,7 @@ api.get('/machines', async (_req, res) => {
   const items = await selectRows<DbMachine>('SELECT m.*,s.nom AS switch_nom,s.dpid FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.supprime_le IS NULL ORDER BY m.nom');
   res.json({ items, total: items.length });
 });
-api.post('/machines', requireRole('operateur'), async (req, res) => {
+api.post('/machines', async (req, res) => {
   const parsed = createMachineSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres de la machine sont invalides.', { violations: parsed.error.issues });
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
@@ -275,7 +302,7 @@ api.post('/machines', requireRole('operateur'), async (req, res) => {
       const [sw] = await sequelize.query<{ id: string; hote_id: string }>('SELECT id,hote_id FROM switches WHERE id=:id AND supprime_le IS NULL LIMIT 1', { replacements: { id: input.switch_id }, type: QueryTypes.SELECT, transaction });
       if (!host || !sw || sw.hote_id !== host.id) throw new Error('HOST_OR_SWITCH_NOT_FOUND');
       const [count] = await sequelize.query<{ total: number }>('SELECT COUNT(*) AS total FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
-      if ((count?.total ?? 0) >= 50) throw new Error('QUOTA_EXCEEDED');
+      if ((count?.total ?? 0) >= config.MAX_MACHINES_PER_HOST) throw new Error('QUOTA_EXCEEDED');
       const addresses = await sequelize.query<{ adresse_ip: string | null }>('SELECT adresse_ip FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
       const used = new Set(addresses.map((item) => item.adresse_ip));
       const freeHost = Array.from({ length: 100 }, (_, offset) => 100 + offset).find((candidate) => !used.has(`10.10.0.${candidate}`));
@@ -293,7 +320,7 @@ api.post('/machines', requireRole('operateur'), async (req, res) => {
       );
     });
   } catch (error) {
-    if (error instanceof Error && error.message === 'QUOTA_EXCEEDED') return problem(res, 409, 'QUOTA_EXCEEDED', 'La limite de 50 machines par hôte est atteinte.');
+    if (error instanceof Error && error.message === 'QUOTA_EXCEEDED') return problem(res, 409, 'QUOTA_EXCEEDED', `La limite de ${config.MAX_MACHINES_PER_HOST} machines par hôte est atteinte.`);
     if (error instanceof Error && error.message === 'HOST_OR_SWITCH_NOT_FOUND') return problem(res, 422, 'VALIDATION_FAILED', 'Choisissez un hôte et un switch existants sur le même hôte.');
     if (error instanceof Error && /Duplicate entry/.test(error.message)) return problem(res, 409, 'NAME_ALREADY_USED', 'Ce nom de machine est déjà utilisé sur cet hôte.');
     throw error;
@@ -304,7 +331,7 @@ api.post('/machines', requireRole('operateur'), async (req, res) => {
   return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, machine_id: id, status: 'en_attente' });
 });
 for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['stop', '/stop', 'arreter_machine']] as const) {
-  api.post(`/machines/:id${path}`, requireRole('operateur'), async (req, res) => {
+  api.post(`/machines/:id${path}`, async (req, res) => {
     const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
     const machineId = typeof req.params.id === 'string' ? req.params.id : '';
     const machine = await selectRows<DbMachine>('SELECT * FROM machines WHERE id=:id AND supprime_le IS NULL LIMIT 1', { id: machineId });
@@ -326,8 +353,8 @@ function normalizeRule(rule: RuleSpec): RuleSpec {
   if ((criteria.udp_src !== undefined || criteria.udp_dst !== undefined) && criteria.ip_proto === undefined) criteria.ip_proto = 17;
   return { ...rule, criteres: criteria };
 }
-const protectedConfig = { cidrs: ['127.0.0.0/8', '10.20.0.0/16'], ports: [22, 443, 6653, 8443] };
-api.post('/flows/preview', requireRole('operateur'), async (req, res) => {
+const protectedConfig = { cidrs: ['127.0.0.0/8', ...config.MANAGEMENT_CIDRS], ports: config.MANAGEMENT_PORTS };
+api.post('/flows/preview', async (req, res) => {
   const parsed = ruleSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La règle contient des critères ou actions invalides.', { violations: parsed.error.issues });
   const candidate = normalizeRule(parsed.data);
   if (!protectsManagement(candidate, protectedConfig)) return problem(res, 409, 'RULE_PROTECTED_MANAGEMENT', 'Cette règle pourrait couper l’accès de gestion.');
@@ -358,14 +385,14 @@ async function policyPreview(parametres: { machines: string[]; mode: 'totale' | 
   const violations = compiled.regles.filter((rule) => !protectsManagement(rule, protectedConfig)).map((rule) => ({ code: 'RULE_PROTECTED_MANAGEMENT', rules: [rule.nom] }));
   return { compiled, impact: computeImpact(model, after), violations };
 }
-api.post('/policies/preview', requireRole('operateur'), async (req, res) => {
+api.post('/policies/preview', async (req, res) => {
   const parsed = policyRequestSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres du modèle sont invalides.', { violations: parsed.error.issues });
   try {
     const result = await policyPreview(parsed.data.parametres);
     res.json({ code: parsed.data.code, regles: result.compiled.regles, meters: result.compiled.meters, impact: result.impact, violations: result.violations, avertissements: [], requires_acknowledgement: false });
   } catch (error) { if (error instanceof Error && error.message === 'MACHINE_NOT_FOUND') return problem(res, 404, 'NOT_FOUND', 'Une machine sélectionnée est introuvable.'); throw error; }
 });
-api.post('/policies/apply', requireRole('operateur'), async (req, res) => {
+api.post('/policies/apply', async (req, res) => {
   const parsed = policyRequestSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres du modèle sont invalides.', { violations: parsed.error.issues });
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
   const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
@@ -406,24 +433,26 @@ const simulatorFaultSchema = z.object({
   kind: z.enum(['latency', 'fail_next', 'fail_endpoint', 'partition', 'switch_disconnect', 'link_down', 'controller_restart', 'drift_remove_flow', 'drift_add_foreign_flow', 'vm_crash']),
   params: z.record(z.string(), z.unknown()).default({}),
 }).strict();
-api.post('/simulator/faults', requireRole('operateur'), async (req, res) => {
+api.post('/simulator/faults', async (req, res) => {
+  if (config.INFRA_MODE !== 'simulated') return problem(res, 404, 'NOT_FOUND', 'L’injection de pannes n’existe qu’en mode simulé.');
   if (config.INFRA_MODE !== 'simulated') return problem(res, 409, 'VALIDATION_FAILED', 'L’injection de pannes est disponible uniquement en mode simulé.');
   const parsed = simulatorFaultSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Le scénario de panne est invalide.', { violations: parsed.error.issues });
   const result = await simulatorClient.request<Record<string, unknown>>('/sim/faults', { method: 'POST', body: JSON.stringify(parsed.data) });
   res.status(201).json(result);
 });
-api.delete('/simulator/faults/:id', requireRole('operateur'), async (req, res) => {
+api.delete('/simulator/faults/:id', async (req, res) => {
+  if (config.INFRA_MODE !== 'simulated') return problem(res, 404, 'NOT_FOUND', 'L’injection de pannes n’existe qu’en mode simulé.');
   if (config.INFRA_MODE !== 'simulated') return problem(res, 409, 'VALIDATION_FAILED', 'L’injection de pannes est disponible uniquement en mode simulé.');
   await simulatorClient.request(`/sim/faults/${encodeURIComponent(String(req.params.id))}`, { method: 'DELETE' });
   res.status(204).end();
 });
 
-api.get('/users', requireRole('administrateur'), async (_req, res) => {
+api.get('/users', async (_req, res) => {
   const items = await User.findAll({ attributes: ['id', 'nom', 'email', 'role', 'etat', 'derniereConnexion', 'doitChangerMotDePasse'], order: [['nom', 'ASC']] });
   res.json({ items: items.map((item) => ({ id: item.id, nom: item.nom, email: item.email, role: item.role, etat: item.etat, derniere_connexion: item.derniereConnexion, doit_changer_mot_de_passe: item.doitChangerMotDePasse })), total: items.length });
 });
-api.post('/users', requireRole('administrateur'), async (req, res) => {
+api.post('/users', async (req, res) => {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les informations du compte sont invalides.', { violations: parsed.error.issues });
   const initialPassword = randomBytes(24).toString('base64url'); const user = req.user as User;
@@ -433,7 +462,7 @@ api.post('/users', requireRole('administrateur'), async (req, res) => {
     return res.status(201).json({ user: userDto(created), mot_de_passe_initial: initialPassword });
   } catch (error) { if (error instanceof Error && /Duplicate entry/.test(error.message)) return problem(res, 409, 'NAME_ALREADY_USED', 'Cette adresse e-mail est déjà utilisée.'); throw error; }
 });
-api.patch('/users/:id', requireRole('administrateur'), async (req, res) => {
+api.patch('/users/:id', async (req, res) => {
   const parsed = updateUserSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La mise à jour du compte est invalide.', { violations: parsed.error.issues });
   const targetId = typeof req.params.id === 'string' ? req.params.id : '';
@@ -451,12 +480,12 @@ api.patch('/users/:id', requireRole('administrateur'), async (req, res) => {
   return res.json({ user: userDto(target), etat: target.etat });
 });
 
-api.get('/operations/:id', requireRole('operateur'), async (req, res) => {
+api.get('/operations/:id', async (req, res) => {
   const [item] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
   if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
   res.json({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) });
 });
-api.get('/operations/:id/rollback-preview', requireRole('operateur'), async (req, res) => {
+api.get('/operations/:id/rollback-preview', async (req, res) => {
   const [item] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
   if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
   if (item.statut !== 'appliquee' || item.annulee_par_id) return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Cette opération ne peut pas être annulée.');
@@ -465,7 +494,7 @@ api.get('/operations/:id/rollback-preview', requireRole('operateur'), async (req
   const flows = await selectRows<{ id: number; nom: string }>('SELECT id,nom FROM regles_flux WHERE instance_politique_id=:instance AND etat<>\'supprime\'', { instance: params?.instance_id });
   res.json({ operation_id: item.id, plan: flows.map((flow) => ({ action: 'supprimer_flux', nom: flow.nom })), dependantes: [], cascade_requise: false });
 });
-api.post('/operations/:id/rollback', requireRole('operateur'), async (req, res) => {
+api.post('/operations/:id/rollback', async (req, res) => {
   const [original] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
   if (!original) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
   if (original.statut !== 'appliquee' || original.annulee_par_id || original.type !== 'appliquer_modele') return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Cette opération ne peut pas être annulée.');
@@ -485,12 +514,19 @@ api.post('/operations/:id/rollback', requireRole('operateur'), async (req, res) 
   return res.status(202).setHeader('Location', `/api/v1/operations/${rollbackId}`).json({ operation_id: rollbackId, status: 'en_attente' });
 });
 
-api.get('/audit', requireRole('administrateur'), async (req, res) => {
+api.get('/audit', async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));
   res.json({ items: await listAudit(limit) });
 });
-api.get('/audit/verify', requireRole('administrateur'), async (_req, res) => res.json(await verifyAuditChain()));
+api.get('/audit/verify', async (_req, res) => res.json(await verifyAuditChain()));
 app.use('/api/v1', api);
 app.use((_req, res) => problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.'));
-app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => { process.stderr.write(`request=${res.getHeader('X-Request-Id')} error=${error instanceof Error ? error.name : 'unknown'}\n`); problem(res, 500, 'INTERNAL', 'Une erreur inattendue est survenue.'); });
-export { app, redis };
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const known = error as { type?: string; status?: number };
+  if (known.type === 'entity.parse.failed') { problem(res, 400, 'VALIDATION_FAILED', 'Le corps de la requête n’est pas un JSON valide.'); return; }
+  if (known.type === 'entity.too.large') { problem(res, 413, 'VALIDATION_FAILED', 'Le corps de la requête est trop volumineux.'); return; }
+  process.stderr.write(`request=${res.getHeader('X-Request-Id')} error=${error instanceof Error ? error.name : 'unknown'}\n`);
+  problem(res, 500, 'INTERNAL', 'Une erreur inattendue est survenue.');
+});
+export const declaredRouteKeys = (): string[] => expressRouteKeys(api as unknown as Parameters<typeof expressRouteKeys>[0]);
+export { app, redis, api };
