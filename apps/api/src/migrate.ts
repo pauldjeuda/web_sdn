@@ -39,11 +39,23 @@ async function createAlertsTable(): Promise<void> {
   await grantRuntimePrivileges();
 }
 
+async function uniqueActiveNamesAndAddresses(): Promise<void> {
+  // Les suppressions sont logiques (supprime_le) : les unicités ne portent que sur les éléments actifs, afin de pouvoir recréer un nom
+  // ou réattribuer une adresse IP libérée, tout en interdisant toute collision entre éléments actifs d'un même hôte.
+  await db.query('ALTER TABLE machines DROP INDEX uq_machine_host_name');
+  await db.query("ALTER TABLE machines ADD COLUMN nom_actif VARCHAR(31) GENERATED ALWAYS AS (IF(supprime_le IS NULL, nom, NULL)) STORED, ADD COLUMN ip_active VARCHAR(15) GENERATED ALWAYS AS (IF(supprime_le IS NULL, adresse_ip, NULL)) STORED");
+  await db.query('ALTER TABLE machines ADD UNIQUE KEY uq_machine_actif_nom(hote_id, nom_actif), ADD UNIQUE KEY uq_machine_actif_ip(hote_id, ip_active)');
+  await db.query('ALTER TABLE switches DROP INDEX uq_switch_host_name');
+  await db.query("ALTER TABLE switches ADD COLUMN nom_actif VARCHAR(15) GENERATED ALWAYS AS (IF(supprime_le IS NULL, nom, NULL)) STORED");
+  await db.query('ALTER TABLE switches ADD UNIQUE KEY uq_switch_actif_nom(hote_id, nom_actif)');
+}
+
 const umzug = new Umzug({
   migrations: [
     { name: '001-core-schema', up: applySchema },
     { name: '002-audit-lock-privilege', up: grantRuntimePrivileges },
     { name: '003-alertes', up: createAlertsTable },
+    { name: '004-unicite-elements-actifs', up: uniqueActiveNamesAndAddresses },
   ],
   context: db,
   storage: new SequelizeStorage({ sequelize: db }),

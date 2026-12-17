@@ -29,6 +29,8 @@ const schema = z.object({
   ADAPTER_TIMEOUT_MS: z.coerce.number().int().min(100).max(120000).default(10000),
   OPERATION_LOCK_TTL_MS: z.coerce.number().int().min(1000).max(600000).default(30000),
   OPERATION_LOCK_WAIT_MS: z.coerce.number().int().min(0).max(60000).default(3000),
+  MAX_SWITCHES_PER_HOST: z.coerce.number().int().positive().default(16),
+  CONSOLE_TICKET_TTL_SEC: z.coerce.number().int().positive().default(30),
   MAX_MACHINES_PER_HOST: z.coerce.number().int().positive().default(20),
   METRICS_INTERVAL_SEC: z.coerce.number().int().min(1).max(3600).default(15),
   RECONCILE_INTERVAL_SEC: z.coerce.number().int().min(30).max(86400).default(30),
