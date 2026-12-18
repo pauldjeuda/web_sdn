@@ -23,11 +23,12 @@ import { uniqueViolation } from './db-errors.js';
 import { registerTopologyRoutes } from './topology-routes.js';
 import { loadNetworkModel } from './network-model.js';
 import { registerRollbackRoutes } from './rollback-routes.js';
+import { linkThroughputs, registerMetricsRoutes } from './metrics-routes.js';
 import { registerPolicyRoutes } from './policies-routes.js';
 import { registerFlowRoutes } from './flows-routes.js';
 import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
 import { listAlerts } from './alerts.js';
-import { METRICS_RETENTION_HOURS, readActiveAlerts, readMetricHistory } from './monitoring.js';
+import { METRICS_RETENTION_HOURS, readActiveAlerts, readLatestPorts, readMetricHistory } from './monitoring.js';
 import { readLastReport, runReconciliation } from './reconciliation.js';
 
 type SessionClaims = jwt.JwtPayload & { role: Role; tv: number; sub: string; iat: number };
@@ -266,21 +267,24 @@ api.post('/auth/change-password', async (req, res) => {
 });
 api.get('/topology', async (_req, res) => {
   try {
-    const [infra, observedSwitches, observedLinks, hosts, desiredSwitches, desiredMachines, desiredLinks] = await Promise.all([
+    const [infra, observedSwitches, observedLinks, hosts, desiredSwitches, desiredMachines, desiredLinks, latestPorts] = await Promise.all([
       infraClient.request<{ bridges: Array<Record<string, unknown>>; vms: Array<Record<string, unknown>> }>('/inspect'),
       controllerClient.request<Array<Record<string, unknown>>>('/switches'), controllerClient.request<Array<Record<string, unknown>>>('/links'),
       selectRows<Record<string, unknown>>("SELECT id,nom,mode,etat,derniere_vue FROM hotes WHERE supprime_le IS NULL ORDER BY nom"),
       selectRows<Record<string, unknown>>("SELECT * FROM switches WHERE supprime_le IS NULL ORDER BY nom"),
       selectRows<DbMachine>("SELECT * FROM machines WHERE supprime_le IS NULL ORDER BY nom"),
       selectRows<Record<string, unknown>>("SELECT * FROM liens WHERE supprime_le IS NULL ORDER BY id"),
+      readLatestPorts().catch(() => null),
     ]);
+    const ruleCounts = new Map((await selectRows<{ switch_id: string; total: number }>("SELECT switch_id, COUNT(*) AS total FROM regles_flux WHERE etat='applique' GROUP BY switch_id")).map((row) => [row.switch_id, Number(row.total)]));
+    const throughputs = linkThroughputs(desiredLinks as never, desiredSwitches as never, observedLinks as never, latestPorts?.ports ?? null);
     const bridgeByName = new Map(infra.bridges.map((bridge) => [String(bridge.name), bridge]));
     const actualVmById = new Map(infra.vms.map((vm) => [String(vm.id), vm]));
     const switchById = new Map(desiredSwitches.map((sw) => [String(sw.id), sw]));
     const switches = desiredSwitches.map((sw) => {
       const connected = observedSwitches.some((item) => item.dpid === sw.dpid && item.connected === true);
       const bridge = bridgeByName.get(String(sw.nom));
-      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, ui_position: sw.ui_position ?? null, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: 0, ports: bridge?.ports ?? [] };
+      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, ui_position: sw.ui_position ?? null, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: ruleCounts.get(String(sw.id)) ?? 0, ports: bridge?.ports ?? [] };
     });
     const machines = desiredMachines.map((machine) => {
       const actual = actualVmById.get(machine.id);
@@ -292,7 +296,7 @@ api.get('/topology', async (_req, res) => {
         const from = candidate.src as { dpid?: string } | undefined; const to = candidate.dst as { dpid?: string } | undefined;
         return Boolean(a && b && ((from?.dpid === a.dpid && to?.dpid === b.dpid) || (from?.dpid === b.dpid && to?.dpid === a.dpid)));
       });
-      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: 8.4, a_id: link.extremite_a_id, b_id: link.extremite_b_id, debit_max_mbps: link.debit_max_mbps ?? null, index };
+      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: throughputs.get(String(link.id)) ? Number(((throughputs.get(String(link.id))?.total_bps ?? 0) / 1_000_000).toFixed(3)) : null, a_id: link.extremite_a_id, b_id: link.extremite_b_id, debit_max_mbps: link.debit_max_mbps ?? null, index };
     });
     const ecarts = [...switches, ...machines, ...links].filter((item) => item.statut_sync === 'ecart').map((item) => ({ cible_id: item.id, statut: 'ecart' }));
     res.json({ version: Date.now(), hotes: hosts, switches, machines, liens: links, ecarts });
@@ -494,6 +498,7 @@ api.get('/operations/:id', async (req, res) => {
   res.json({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) });
 });
 registerRollbackRoutes(api, { problem, selectRows, validIdempotency, publishOperation });
+registerMetricsRoutes(api, { problem, selectRows });
 
 api.get('/audit', async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));

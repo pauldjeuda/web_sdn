@@ -63,6 +63,9 @@
 | `GET` | `/api/v1/metrics` | observateur | non | 200 | Résumé et historique du trafic (24 h). |
 | `GET` | `/api/v1/metrics/summary` | observateur | non | 200 | Indicateurs courants. |
 | `GET` | `/api/v1/metrics/history` | observateur | non | 200 | Historique des mesures sur une fenêtre. |
+| `GET` | `/api/v1/metrics/ports` | observateur | non | 200 | Débit instantané (rx/tx) et compteurs de chaque port de switch. |
+| `GET` | `/api/v1/metrics/ports/history` | observateur | non | 200 | Historique de débit d’un port (dpid, port_no, fenêtre ≤ 24 h). |
+| `GET` | `/api/v1/metrics/links` | observateur | non | 200 | Débit mesuré de chaque lien dans les deux sens. |
 | `GET` | `/api/v1/alerts` | observateur | non | 200 | Alertes ouvertes ou résolues. |
 | `GET` | `/api/v1/reconciliation` | observateur | non | 200 | Dernier rapport de comparaison voulu / réel. |
 | `POST` | `/api/v1/reconciliation/run` | operateur | non | 202 | Compare immédiatement l’état voulu et l’état réel. |

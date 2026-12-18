@@ -5,6 +5,7 @@ import type { ObservedFlow } from '@sdn/shared';
 
 const app = express();
 const state = createState();
+const portCounters = new Map<string, { rx: number; tx: number; at: number }>();
 const token = process.env.ADAPTER_TOKEN ?? 'replace-this-development-token';
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb', strict: true }));
@@ -60,7 +61,15 @@ app.delete('/controller/switches/:dpid/meters/:meterId', (req, res) => { const b
 app.get('/controller/switches/:dpid/stats/ports', (req, res) => {
   const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid);
   if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' });
-  res.json(bridge.ports.map((port) => ({ port_no: port.port_no, rx_packets: 2000, tx_packets: 1900, rx_bytes: 400000 + state.serial * 512, tx_bytes: 380000 + state.serial * 448, rx_dropped: 0, tx_dropped: 0, rx_errors: 0, tx_errors: 0, collected_at: new Date().toISOString() })));
+  // Trafic simulé : les compteurs s'accumulent au fil du temps à un débit propre à chaque port ; un port coupé n'avance plus.
+  const now = Date.now();
+  res.json(bridge.ports.map((port) => {
+    const key = `${bridge.name}:${port.name}`; const counter = portCounters.get(key) ?? { rx: 0, tx: 0, at: now };
+    if (port.state !== 'down') { const rate = 20_000 + (port.port_no % 7) * 15_000; const elapsed = (now - counter.at) / 1000; counter.rx += rate * 1.05 * elapsed; counter.tx += rate * 0.95 * elapsed; }
+    counter.at = now; portCounters.set(key, counter);
+    const rx = Math.round(counter.rx); const tx = Math.round(counter.tx);
+    return { port_no: port.port_no, rx_packets: Math.round(rx / 500), tx_packets: Math.round(tx / 500), rx_bytes: rx, tx_bytes: tx, rx_dropped: 0, tx_dropped: 0, rx_errors: 0, tx_errors: 0, collected_at: new Date(now).toISOString() };
+  }));
 });
 
 app.get('/infra/health', (_req, res) => res.json({ status: 'ok', version: '0.1.0', mode: 'simulated', libvirt: false, ovs: false }));

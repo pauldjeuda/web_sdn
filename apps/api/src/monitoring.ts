@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { sequelize } from './db.js';
 import { controllerClient, infraClient } from './integrations.js';
 import { publishSdnEvent } from './events.js';
+import { portRate, type PortSample, type PortSnapshot } from './port-rates.js';
 import { listAlerts, openAlert, resolveAlert, resolveAlertsNotIn, type AlertCode, type AlertView } from './alerts.js';
 
 export type MetricSample = {
@@ -13,15 +14,17 @@ export type MetricSample = {
   regles_actives: number;
   debit_total_bps: number;
 };
-type PortStat = { port_no: number; rx_bytes: number; tx_bytes: number };
+type PortStat = { port_no: number; rx_bytes: number; tx_bytes: number; rx_errors?: number; tx_errors?: number; rx_dropped?: number; tx_dropped?: number };
 type SwitchStatus = { dpid: string; connected: boolean };
 type LinkStatus = { src?: { dpid?: string }; dst?: { dpid?: string }; state?: string };
 type InfraStatus = { vms: Array<{ id?: string; name?: string; state: string }> };
 type WantedVm = { id: string; nom: string; etat: string };
-type Counter = { bytes: number; at: number };
+type Counter = { bytes: number; rx: number; tx: number; at: number };
 
 const redis = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
 const historyKey = 'sdn:metrics:history:v1';
+const portsKey = 'sdn:metrics:ports:v1';
+let lastSignature = '';
 export const METRICS_RETENTION_HOURS = 24;
 const historyRetentionMs = METRICS_RETENTION_HOURS * 60 * 60 * 1000;
 const previousCounters = new Map<string, Counter>();
@@ -51,16 +54,19 @@ export async function collectMetrics(): Promise<MetricSample | null> {
     dpid: item.dpid,
     ports: await controllerClient.request<PortStat[]>(`/switches/${encodeURIComponent(item.dpid)}/stats/ports`),
   })));
+  const portSnapshots: PortSnapshot[] = [];
   for (const result of statsResults) {
     if (result.status !== 'fulfilled') continue;
     for (const port of result.value.ports) {
       const key = `${result.value.dpid}:${port.port_no}`;
-      const bytes = Number(port.rx_bytes) + Number(port.tx_bytes);
+      const rx = Number(port.rx_bytes); const tx = Number(port.tx_bytes); const bytes = rx + tx;
       if (!Number.isFinite(bytes) || bytes < 0) continue;
       observedCounters.add(key);
       const previous = previousCounters.get(key);
       if (previous && bytes >= previous.bytes && now > previous.at) byteRate += ((bytes - previous.bytes) * 8_000) / (now - previous.at);
-      previousCounters.set(key, { bytes, at: now });
+      const rate = portRate(previous && { rx_bytes: previous.rx, tx_bytes: previous.tx, at: previous.at }, { rx_bytes: rx, tx_bytes: tx, at: now });
+      portSnapshots.push({ dpid: result.value.dpid, port_no: port.port_no, rx_bps: rate?.rx_bps ?? 0, tx_bps: rate?.tx_bps ?? 0, rx_bytes: rx, tx_bytes: tx, rx_errors: Number(port.rx_errors ?? 0), tx_errors: Number(port.tx_errors ?? 0), rx_dropped: Number(port.rx_dropped ?? 0), tx_dropped: Number(port.tx_dropped ?? 0) });
+      previousCounters.set(key, { bytes, rx, tx, at: now });
     }
   }
   for (const key of previousCounters.keys()) if (!observedCounters.has(key)) previousCounters.delete(key);
@@ -77,7 +83,13 @@ export async function collectMetrics(): Promise<MetricSample | null> {
     .zadd(historyKey, now, encoded)
     .zremrangebyscore(historyKey, '-inf', now - historyRetentionMs)
     .expire(historyKey, (METRICS_RETENTION_HOURS + 1) * 60 * 60)
+    .zadd(portsKey, now, JSON.stringify({ collected_at: sample.collected_at, ports: portSnapshots } satisfies PortSample))
+    .zremrangebyscore(portsKey, '-inf', now - historyRetentionMs)
+    .expire(portsKey, (METRICS_RETENTION_HOURS + 1) * 60 * 60)
     .exec();
+  // Topologie en direct : tout changement observé (switchs, liens, machines, ports) est poussé aux clients connectés.
+  const signature = JSON.stringify([switches.map((item) => [item.dpid, item.connected]).sort(), links.map((item) => [item.src?.dpid, item.dst?.dpid, item.state]).sort(), infra.vms.map((vm) => [vm.id ?? vm.name, vm.state]).sort(), [...observedCounters].sort()]);
+  if (signature !== lastSignature) { lastSignature = signature; await publishSdnEvent({ type: 'topology.changed', minimum_role: 'observateur', data: { version: now, change: 'observe' } }); }
   await publishSdnEvent({ type: 'metrics.updated', minimum_role: 'observateur', data: sample });
   await reconcileAlerts(switches, links, infra, wantedVms);
   return sample;
@@ -110,6 +122,17 @@ export async function readMetricHistory(minutes: number): Promise<MetricSample[]
   const minimum = Date.now() - minutes * 60 * 1000;
   const values = await redis.zrangebyscore(historyKey, minimum, '+inf');
   return values.map((item) => JSON.parse(item) as MetricSample);
+}
+
+export async function readPortSamples(minutes: number): Promise<PortSample[]> {
+  await ensureRedis();
+  const values = await redis.zrangebyscore(portsKey, Date.now() - minutes * 60 * 1000, '+inf');
+  return values.map((item) => JSON.parse(item) as PortSample);
+}
+export async function readLatestPorts(): Promise<PortSample | null> {
+  await ensureRedis();
+  const [value] = await redis.zrevrange(portsKey, 0, 0);
+  return value ? JSON.parse(value) as PortSample : null;
 }
 
 export async function readActiveAlerts(): Promise<AlertView[]> { return listAlerts('ouverte'); }

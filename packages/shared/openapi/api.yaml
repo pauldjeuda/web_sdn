@@ -280,6 +280,36 @@ paths:
         '200': { description: Succès }
         '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /metrics/links:
+    get:
+      summary: "Débit mesuré de chaque lien dans les deux sens."
+      security: [{ session: [] }]
+      x-role-minimal: observateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /metrics/ports:
+    get:
+      summary: "Débit instantané (rx/tx) et compteurs de chaque port de switch."
+      security: [{ session: [] }]
+      x-role-minimal: observateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /metrics/ports/history:
+    get:
+      summary: "Historique de débit d’un port (dpid, port_no, fenêtre ≤ 24 h)."
+      security: [{ session: [] }]
+      x-role-minimal: observateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /metrics/summary:
     get:
       summary: "Indicateurs courants."
