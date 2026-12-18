@@ -6,12 +6,14 @@ import { OperationsPage } from './OperationsPage';
 import { TopologyEditor, type EditorTopology } from './TopologyEditor';
 
 type User = { id: string; nom: string; email: string; role: 'observateur' | 'operateur' | 'administrateur'; doit_changer_mot_de_passe: boolean };
-type Topology = { hotes: Array<{ id: string; nom: string; etat: string }>; switches: Array<{ id: string; nom: string; dpid: string; etat: string; nombre_regles: number }>; machines: Array<{ id: string; nom: string; switch_id?: string; ip: string; mac: string; etat: string }>; liens: Array<{ id: string; src?: { dpid: string }; dst?: { dpid: string }; etat: string; debit_mbps: number }> };
+type Topology = { hotes: Array<{ id: string; nom: string; etat: string; mode?: string }>; switches: Array<{ id: string; nom: string; dpid: string; etat: string; nombre_regles: number }>; machines: Array<{ id: string; nom: string; switch_id?: string; ip: string; mac: string; etat: string }>; liens: Array<{ id: string; src?: { dpid: string }; dst?: { dpid: string }; etat: string; debit_mbps: number | null }> };
 type Summary = { machines_actives: number; switches_connectes: number; regles_actives: number; alertes_ouvertes: number; operations_en_cours: number; debit_total_bps: number; tendances?: { machines: number; debit: number } };
 type MetricSample = Pick<Summary, 'machines_actives'|'switches_connectes'|'regles_actives'|'debit_total_bps'> & { collected_at: string };
 type Alert = { id: string; code: string; gravite: 'avertissement' | 'critique'; cible_id: string; message: string; ouverte_le: string };
 type ReconciliationReport = { id: string; host_id: string; debut: string; fin: string; total: number; ecarts: Array<{ type: 'switch'|'machine'|'link'|'flow'; kind: 'MANQUANT'|'DIVERGENT'|'SUPPLEMENTAIRE'|'NON_GERE'; id: string; details: string; corrigeable: boolean }> };
 type Operation = { id: string; type: string; cible_type: string; cible_id: string; statut: string; cree_le: string; annulee_par_id: string | null; erreur?: { detail?: string } | string | null; parametres?: Record<string, unknown> };
+type PortMetric = { dpid: string; port_no: number; switch_nom: string; port_nom: string; rx_bps: number; tx_bps: number; rx_errors: number; tx_errors: number; cible: { type: string; id: string; nom: string } | null };
+type LinkMetric = { id: string; a: string | null; b: string | null; mesure: boolean; a_vers_b_bps: number | null; b_vers_a_bps: number | null; total_bps: number | null };
 type MachineInput = { hote_id: string; switch_id: string; nom: string; vcpu: number; memoire_mo: number; disque_go: number; image: string };
 type Page = 'dashboard' | 'topology' | 'machines' | 'flows' | 'policies' | 'operations' | 'monitoring' | 'users' | 'audit' | 'profile';
 const navigation: Array<{ page: Page; label: string; icon: string; roles?: User['role'][] }> = [
@@ -21,20 +23,16 @@ const navigation: Array<{ page: Page; label: string; icon: string; roles?: User[
   { page: 'monitoring', label: 'Supervision', icon: '⌁' }, { page: 'users', label: 'Utilisateurs', icon: '♙', roles: ['administrateur'] },
   { page: 'audit', label: 'Journal d’audit', icon: '≋', roles: ['administrateur'] },
 ];
-const fallbackTopology: Topology = {
-  hotes: [{ id: 'host-1', nom: 'hote-sim-01', etat: 'en_ligne' }],
-  switches: [{ id: 'sw-1', nom: 's1', dpid: '0000000000000001', etat: 'actif', nombre_regles: 4 }, { id: 'sw-2', nom: 's2', dpid: '0000000000000002', etat: 'actif', nombre_regles: 3 }, { id: 'sw-3', nom: 's3', dpid: '0000000000000003', etat: 'actif', nombre_regles: 2 }],
-  machines: Array.from({ length: 6 }, (_, i) => ({ id: `vm${i + 1}`, nom: `vm${i + 1}`, switch_id: `sw-${Math.ceil((i + 1) / 2)}`, ip: `10.10.0.${i + 11}`, mac: `02:00:00:00:10:${(i + 1).toString(16).padStart(2, '0')}`, etat: 'demarree' })),
-  liens: [{ id: 'l1', etat: 'actif', debit_mbps: 14.2 }, { id: 'l2', etat: 'actif', debit_mbps: 8.4 }],
-};
 
 async function mutate<T>(path: string, body: unknown): Promise<T> { return send<T>('POST', path, body); }
 function App(): React.JSX.Element {
   const [user, setUser] = useState<User | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
   const [theme, setTheme] = useState(() => localStorage.getItem('sdn-theme') ?? 'light');
-  const [topology, setTopology] = useState<Topology>(fallbackTopology);
-  const [summary, setSummary] = useState<Summary>({ machines_actives: 6, switches_connectes: 3, regles_actives: 9, alertes_ouvertes: 0, operations_en_cours: 0, debit_total_bps: 2_400_000, tendances: { machines: 1.2, debit: 4.8 } });
+  const [topology, setTopology] = useState<Topology | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [metricsTick, setMetricsTick] = useState(0);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [metricsHistory, setMetricsHistory] = useState<MetricSample[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -49,14 +47,15 @@ function App(): React.JSX.Element {
   useEffect(() => {
     if (!user) return;
     const refresh = (): void => {
-      void api<Topology>('/topology').then(setTopology).catch(() => undefined);
+      void api<Topology>('/topology').then((value) => { setTopology(value); setLoadFailed(false); }).catch(() => setLoadFailed(true));
       void api<Summary>('/metrics/summary').then(setSummary).catch(() => undefined);
       if (user.role !== 'observateur') void api<{ items: Operation[] }>('/operations').then((result) => setOperations(result.items)).catch(() => undefined);
     };
     refresh();
-    const interval = window.setInterval(refresh, 2000);
+    // Le temps réel (WebSocket) pousse les changements ; l'interrogation périodique ne sert que de filet de sécurité.
+    const interval = window.setInterval(refresh, realtime ? 30_000 : 3000);
     return () => window.clearInterval(interval);
-  }, [user]);
+  }, [user, realtime]);
   useEffect(() => {
     if (!user) return;
     const refresh = (): void => {
@@ -68,7 +67,7 @@ function App(): React.JSX.Element {
     const interval = window.setInterval(refresh, 15_000);
     return () => window.clearInterval(interval);
   }, [user]);
-  useEffect(() => { setSummary((current) => ({ ...current, alertes_ouvertes: alerts.length })); }, [alerts]);
+  useEffect(() => { setSummary((current) => current && ({ ...current, alertes_ouvertes: alerts.length })); }, [alerts]);
   useEffect(() => {
     if (!user) return;
     let stopped = false;
@@ -85,7 +84,8 @@ function App(): React.JSX.Element {
           const event = JSON.parse(String(message.data)) as { event?: string; data?: Record<string, unknown> };
           if (event.event === 'metrics.updated' && event.data) {
             const sample = event.data as unknown as MetricSample;
-            setSummary((current) => ({ ...current, machines_actives: sample.machines_actives, switches_connectes: sample.switches_connectes, regles_actives: sample.regles_actives, debit_total_bps: sample.debit_total_bps }));
+            setSummary((current) => current && ({ ...current, machines_actives: sample.machines_actives, switches_connectes: sample.switches_connectes, regles_actives: sample.regles_actives, debit_total_bps: sample.debit_total_bps }));
+            setMetricsTick((value) => value + 1);
             setMetricsHistory((current) => [...current.filter((item) => item.collected_at !== sample.collected_at), sample].slice(-240));
           } else if (event.event === 'alert.raised' && event.data) {
             const alert = event.data as unknown as Alert;
@@ -130,11 +130,11 @@ function App(): React.JSX.Element {
       <div className="brand-lockup"><span className="brand-mark">S</span><span><strong>atelier</strong><small>SDN · orchestration</small></span></div>
       <div className="sidebar-label">ESPACE DE TRAVAIL</div>
       <nav>{permitted.map((item) => <button key={item.page} className={`nav-item ${page === item.page ? 'active' : ''}`} onClick={() => setPage(item.page)}><span className="nav-icon">{item.icon}</span>{item.label}{item.page === 'monitoring' && <span className="live-dot" />}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="host-card"><span className="host-icon">⌂</span><span><b>hote-sim-01</b><small><i className="status-dot" /> Simulateur actif</small></span><span className="more">···</span></div><button className="nav-item" onClick={() => setPage('profile')}><span className="avatar">{user.nom.slice(0, 1)}</span><span className="profile-copy"><b>{user.nom}</b><small>{roleLabel}</small></span><span className="more">⌄</span></button></div>
+      <div className="sidebar-bottom"><div className="host-card"><span className="host-icon">⌂</span><span><b>{topology?.hotes[0]?.nom ?? 'Hôte inconnu'}</b><small><i className={topology?.hotes[0]?.etat === 'en_ligne' ? 'status-dot' : 'vm-status-dot'} /> {!topology?.hotes[0] ? 'Données indisponibles' : topology.hotes[0].mode === 'reel' ? (topology.hotes[0].etat === 'en_ligne' ? 'Hôte réel en ligne' : 'Hôte réel hors ligne') : (topology.hotes[0].etat === 'en_ligne' ? 'Simulateur actif' : 'Simulateur hors ligne')}</small></span><span className="more">···</span></div><button className="nav-item" onClick={() => setPage('profile')}><span className="avatar">{user.nom.slice(0, 1)}</span><span className="profile-copy"><b>{user.nom}</b><small>{roleLabel}</small></span><span className="more">⌄</span></button></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb"><span>Réseau</span><b>›</b><strong>{navigation.find((item) => item.page === page)?.label ?? 'Profil'}</strong></div><div className="topbar-actions"><button className="search-shortcut" onClick={() => setShowCommand(true)}><span>⌕</span> Rechercher <kbd>⌘ K</kbd></button><span className="connection"><i className="live-dot" /> En direct</span><button className="icon-button" aria-label="Changer de thème" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '☾' : '☼'}</button><button className="avatar top-avatar" title={`${user.nom} · ${roleLabel}`}>{user.nom.slice(0, 1)}</button></div></header>
-      <section className="page-content"><PageContent onTopologyChanged={() => void api<Topology>('/topology').then(setTopology).catch(() => undefined)} page={page} topology={topology} summary={summary} role={user.role} name={user.nom} operations={operations} metricsHistory={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} onReconcile={onReconcile} onFixDrift={onFixDrift} onNavigate={setPage} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} /></section>
+      <section className="page-content">{!topology || !summary ? <DataState failed={loadFailed} /> : <PageContent metricsTick={metricsTick} onTopologyChanged={() => void api<Topology>('/topology').then(setTopology).catch(() => undefined)} page={page} topology={topology} summary={summary} role={user.role} name={user.nom} operations={operations} metricsHistory={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} onReconcile={onReconcile} onFixDrift={onFixDrift} onNavigate={setPage} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} />}</section>
     </main>
     {showCommand && <div className="command-overlay" role="presentation" onClick={() => setShowCommand(false)}><div className="command-box" role="dialog" aria-modal="true" aria-label="Palette de commandes" onClick={(event) => event.stopPropagation()}><div className="command-search">⌕<input autoFocus placeholder="Aller à une page ou une action…" /></div>{permitted.map((item) => <button key={item.page} onClick={() => { setPage(item.page); setShowCommand(false); }}><span>{item.icon}</span>{item.label}<kbd>Entrée</kbd></button>)}<div className="command-footer">↑ ↓ naviguer <span>ESC fermer</span></div></div></div>}
   </div>;
@@ -152,14 +152,18 @@ function ChangePassword({ user, onDone }: { user: User; onDone: (user: User) => 
   return <main className="password-gate"><div className="login-card"><span className="eyebrow">PREMIÈRE CONNEXION</span><h2>Choisissez un nouveau mot de passe.</h2><p>Votre compte {user.email} utilise un mot de passe temporaire.</p><form onSubmit={(event) => void submit(event)}><label>Mot de passe actuel<input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></label><label>Nouveau mot de passe<input type="password" minLength={12} value={next} onChange={(e) => setNext(e.target.value)} required /></label>{error && <div className="form-error">{error}</div>}<button className="primary-button">Enregistrer le nouveau mot de passe</button></form></div></main>;
 }
 
-function PageContent({ page, onTopologyChanged, topology, summary, role, name, operations, metricsHistory, alerts, reconciliation, realtime, onReconcile, onFixDrift, onNavigate, onCreateMachine, onMachineState, onProbe }: { onTopologyChanged: () => void; page: Page; topology: Topology; summary: Summary; role: User['role']; name: string; operations: Operation[]; metricsHistory: MetricSample[]; alerts: Alert[]; reconciliation: ReconciliationReport | null; realtime: boolean; onReconcile: () => Promise<ReconciliationReport>; onFixDrift: () => Promise<void>; onNavigate: (page: Page) => void; onCreateMachine: (input: MachineInput) => Promise<void>; onMachineState: (id: string, action: 'start' | 'stop') => Promise<void>; onProbe: (src: string, dst: string) => Promise<{ allowed: boolean; reason?: string }> }): React.JSX.Element {
+function DataState({ failed }: { failed: boolean }): React.JSX.Element {
+  return failed ? <div className="feature-placeholder" role="alert"><span className="placeholder-icon">!</span><h3>Données du réseau indisponibles.</h3><p>Le contrôleur ou l’agent d’infrastructure ne répond pas. Aucune donnée n’est inventée : la page se mettra à jour dès que le réseau répond.</p></div> : <div className="data-state" role="status"><div className="skeleton-line" /><span>Chargement des données du réseau…</span></div>;
+}
+
+function PageContent({ metricsTick, page, onTopologyChanged, topology, summary, role, name, operations, metricsHistory, alerts, reconciliation, realtime, onReconcile, onFixDrift, onNavigate, onCreateMachine, onMachineState, onProbe }: { metricsTick: number; onTopologyChanged: () => void; page: Page; topology: Topology; summary: Summary; role: User['role']; name: string; operations: Operation[]; metricsHistory: MetricSample[]; alerts: Alert[]; reconciliation: ReconciliationReport | null; realtime: boolean; onReconcile: () => Promise<ReconciliationReport>; onFixDrift: () => Promise<void>; onNavigate: (page: Page) => void; onCreateMachine: (input: MachineInput) => Promise<void>; onMachineState: (id: string, action: 'start' | 'stop') => Promise<void>; onProbe: (src: string, dst: string) => Promise<{ allowed: boolean; reason?: string }> }): React.JSX.Element {
   if (page === 'dashboard') return <Dashboard topology={topology} summary={summary} metrics={metricsHistory} role={role} name={name} onNavigate={onNavigate} />;
   if (page === 'topology') return <TopologyPage topology={topology} role={role} onCreateMachine={onCreateMachine} onChanged={onTopologyChanged} />;
   if (page === 'machines') return <MachinesPage topology={topology} role={role} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} />;
   if (page === 'flows') return <><PageHeading eyebrow="ATELIER SDN" title="Règles de circulation" description="Dites qui peut parler à qui, prévisualisez l’impact puis appliquez." /><FlowsPage machines={topology.machines} switches={topology.switches} role={role} /></>;
   if (page === 'policies') return <><PageHeading eyebrow="COMPORTEMENT · POLITIQUES" title="Modèles" description="Prévisualisez les effets avant de modifier la circulation réseau." /><PoliciesPage machines={topology.machines} role={role} /></>;
   if (page === 'operations') return <OperationsPage operations={operations} canOperate={role !== 'observateur'} />;
-  if (page === 'monitoring') return <MonitoringPage summary={summary} metrics={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} canOperate={role !== 'observateur'} onReconcile={onReconcile} onFixDrift={onFixDrift} />;
+  if (page === 'monitoring') return <MonitoringPage tick={metricsTick} summary={summary} metrics={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} canOperate={role !== 'observateur'} onReconcile={onReconcile} onFixDrift={onFixDrift} />;
   if (page === 'users') return <UsersPage />;
   if (page === 'audit') return <AuditPage />;
   const labels: Record<Exclude<Page, 'dashboard'|'topology'|'machines'>, string> = { flows: 'Règles de circulation', policies: 'Modèles de politiques', operations: 'Opérations', monitoring: 'Supervision du réseau', users: 'Utilisateurs', audit: 'Journal d’audit', profile: 'Votre profil' };
@@ -168,8 +172,12 @@ function PageContent({ page, onTopologyChanged, topology, summary, role, name, o
   return <><PageHeading eyebrow="ATELIER SDN" title={label} description={descriptions[page as keyof typeof descriptions]} /><div className="feature-placeholder"><span className="placeholder-icon">✦</span><h3>Votre réseau, prêt à évoluer.</h3><p>Cette section est reliée au socle de supervision. Les workflows complets sont en cours d’implémentation.</p><button className="secondary-button" onClick={() => onNavigate('topology')}>Voir la topologie <span>→</span></button></div></>;
 }
 
-function MonitoringPage({ summary, metrics, alerts, reconciliation, realtime, canOperate, onReconcile, onFixDrift }: { summary: Summary; metrics: MetricSample[]; alerts: Alert[]; reconciliation: ReconciliationReport | null; realtime: boolean; canOperate: boolean; onReconcile: () => Promise<ReconciliationReport>; onFixDrift: () => Promise<void> }): React.JSX.Element {
+function MonitoringPage({ tick, summary, metrics, alerts, reconciliation, realtime, canOperate, onReconcile, onFixDrift }: { tick: number; summary: Summary; metrics: MetricSample[]; alerts: Alert[]; reconciliation: ReconciliationReport | null; realtime: boolean; canOperate: boolean; onReconcile: () => Promise<ReconciliationReport>; onFixDrift: () => Promise<void> }): React.JSX.Element {
   const [busy, setBusy] = useState(false); const [feedback, setFeedback] = useState('');
+  const [ports, setPorts] = useState<PortMetric[] | null>(null); const [linkMetrics, setLinkMetrics] = useState<LinkMetric[] | null>(null); const [portsFailed, setPortsFailed] = useState(false);
+  useEffect(() => {
+    void Promise.all([api<{ items: PortMetric[] }>('/metrics/ports'), api<{ items: LinkMetric[] }>('/metrics/links')]).then(([p, l]) => { setPorts(p.items); setLinkMetrics(l.items); setPortsFailed(false); }).catch(() => setPortsFailed(true));
+  }, [tick]);
   const max = Math.max(1, ...metrics.map((item) => item.debit_total_bps));
   const points = metrics.map((item, index) => `${metrics.length < 2 ? 50 : (index / (metrics.length - 1)) * 760},${125 - (item.debit_total_bps / max) * 100}`).join(' ');
   const actualDrifts = reconciliation?.ecarts.filter((item) => item.kind !== 'NON_GERE') ?? [];
@@ -181,16 +189,32 @@ function MonitoringPage({ summary, metrics, alerts, reconciliation, realtime, ca
     <section className="monitoring-layout"><article className="panel monitoring-chart-panel"><div className="panel-heading"><div><span className="eyebrow">DÉBIT CUMULÉ</span><h2>Évolution sur 60 minutes</h2></div><span className="sample-count">{metrics.length} mesures</span></div>{metrics.length > 1 ? <svg className="monitoring-chart" viewBox="0 0 760 140" role="img" aria-label="Historique du débit réseau"><defs><linearGradient id="metric-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#b76343" stopOpacity=".28"/><stop offset="1" stopColor="#b76343" stopOpacity="0"/></linearGradient></defs><polyline points={`0,125 ${points} 760,125`} fill="url(#metric-fill)" stroke="none"/><polyline points={points} fill="none" stroke="#b76343" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" /></svg> : <div className="monitoring-empty">Les mesures apparaîtront après les premières collectes.</div>}<div className="chart-axis"><span>−60 min</span><span>−30 min</span><span>Maintenant</span></div></article>
       <article className="panel alerts-panel"><div className="panel-heading"><div><span className="eyebrow">ÉTAT DES INCIDENTS</span><h2>Alertes ouvertes</h2></div><span className="alert-count">{alerts.length}</span></div>{alerts.length ? <ul className="alert-list">{alerts.map((alert) => <li key={alert.id} className={alert.gravite}><span className="alert-marker">!</span><span><strong>{alert.code === 'SWITCH_DISCONNECTED' ? 'Switch déconnecté' : alert.code === 'VM_CRASHED' ? 'Machine arrêtée' : alert.code === 'DRIFT_DETECTED' ? 'Dérive détectée' : 'Lien indisponible'}</strong><small>{alert.message}</small><small>{new Date(alert.ouverte_le).toLocaleTimeString('fr-FR')}</small></span></li>)}</ul> : <div className="monitoring-empty alerts-empty"><span>✓</span><strong>Aucune alerte active</strong><small>Les alertes réseau se fermeront après rétablissement.</small></div>}</article></section>
     <section className="panel reconcile-panel"><div className="panel-heading"><div><span className="eyebrow">ÉTAT VOULU ↔ ÉTAT OBSERVÉ</span><h2>Réconciliation</h2></div><span className={`reconcile-state ${reconciliation?.total ? 'has-drift' : ''}`}>{reconciliation ? `${reconciliation.total} écart(s)` : 'Aucune comparaison'}</span></div>{!reconciliation ? <p className="monitoring-empty reconcile-empty">Lancez une comparaison pour vérifier l’état réel du réseau.</p> : reconciliation.total === 0 ? <p className="reconcile-clean"><i className="status-dot"/>Aucun écart détecté · dernière comparaison {new Date(reconciliation.fin).toLocaleTimeString('fr-FR')}</p> : <><ul className="drift-list">{actualDrifts.slice(0, 6).map((item) => <li key={`${item.type}:${item.id}`}><span className="drift-kind">{item.kind}</span><span><strong>{item.type} · {item.id.slice(0, 12)}</strong><small>{item.details}</small></span><small>{item.corrigeable ? 'Corrigeable' : 'Correction indisponible'}</small></li>)}</ul>{actualDrifts.length > 6 && <small className="drift-more">et {actualDrifts.length - 6} autre(s) écart(s)</small>}{canOperate && <div className="reconcile-actions">{canFix ? <button className="primary-button" onClick={() => void fix()} disabled={busy}>Corriger les écarts</button> : <small>Certains écarts demandent une action adaptateur non disponible.</small>}</div>}</>}{feedback && <p className="form-feedback" role="status">{feedback}</p>}</section>
+    <TrafficTables ports={ports} links={linkMetrics} failed={portsFailed} />
     <div className="monitoring-footnote"><span><i className={realtime ? 'status-dot' : 'vm-status-dot'} />Collecte toutes les 15 secondes</span><span>Rétention des mesures · 24 heures</span></div>
   </>;
 }
 
+const formatRate = (bps: number | null | undefined): string => bps === null || bps === undefined ? '—' : bps >= 1_000_000 ? `${(bps / 1_000_000).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} Mbit/s` : `${(bps / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} kbit/s`;
+function TrafficTables({ ports, links, failed }: { ports: PortMetric[] | null; links: LinkMetric[] | null; failed: boolean }): React.JSX.Element {
+  if (failed) return <p role="alert" className="monitoring-empty">Les débits par port et par lien sont indisponibles : l’adaptateur ne répond pas.</p>;
+  if (!ports || !links) return <p role="status" className="monitoring-empty">Chargement des débits par port et par lien…</p>;
+  return <section className="monitoring-traffic">
+    <article className="panel table-panel"><div className="panel-heading"><div><span className="eyebrow">TRAFIC PAR LIEN</span><h2>Liens inter-switchs</h2></div></div>
+      <table aria-label="Débit par lien"><thead><tr><th>Lien</th><th>A → B</th><th>B → A</th><th>Total</th></tr></thead><tbody>{links.map((link) => <tr key={link.id}><td>{link.a} ↔ {link.b}</td><td>{formatRate(link.a_vers_b_bps)}</td><td>{formatRate(link.b_vers_a_bps)}</td><td><strong>{link.mesure ? formatRate(link.total_bps) : 'Pas encore mesuré'}</strong></td></tr>)}</tbody></table>
+      {links.length === 0 && <p className="monitoring-empty">Aucun lien entre switchs.</p>}</article>
+    <article className="panel table-panel"><div className="panel-heading"><div><span className="eyebrow">TRAFIC PAR PORT</span><h2>Ports des switchs</h2></div><span className="sample-count">{ports.length} ports</span></div>
+      <table aria-label="Débit par port"><thead><tr><th>Switch</th><th>Port</th><th>Rattaché à</th><th>Réception</th><th>Émission</th><th>Erreurs</th></tr></thead><tbody>{ports.map((port) => <tr key={`${port.dpid}:${port.port_no}`}><td>{port.switch_nom}</td><td>{port.port_nom}</td><td>{port.cible ? `${port.cible.type === 'machine' ? 'Machine' : 'Lien'} ${port.cible.nom}` : '—'}</td><td>{formatRate(port.rx_bps)}</td><td>{formatRate(port.tx_bps)}</td><td>{port.rx_errors + port.tx_errors}</td></tr>)}</tbody></table>
+      {ports.length === 0 && <p className="monitoring-empty">Aucune mesure de port pour le moment.</p>}</article>
+  </section>;
+}
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }): React.JSX.Element { return <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{action}</div>; }
 function Dashboard({ topology, summary, metrics, role, name, onNavigate }: { topology: Topology; summary: Summary; metrics: MetricSample[]; role: User['role']; name: string; onNavigate: (page: Page) => void }): React.JSX.Element {
   const today = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).toLocaleUpperCase('fr-FR');
-  const stats = [{ label: 'Machines actives', value: summary.machines_actives, meta: 'sur 6 machines', icon: '▤', trend: '+1,2%' }, { label: 'Switchs connectés', value: summary.switches_connectes, meta: 'OpenFlow 1.3', icon: '⌘', trend: 'Stable' }, { label: 'Règles actives', value: summary.regles_actives, meta: 'sur 3 switchs', icon: '⇄', trend: '+2 cette semaine' }, { label: 'Alertes ouvertes', value: summary.alertes_ouvertes, meta: 'Aucune critique', icon: '♧', trend: 'Tout va bien' }];
-  return <><div className="welcome-row"><div><span className="eyebrow">{today} <i className="tiny-spark">✳</i> ESPACE SIMULÉ</span><h1>Bonjour, {name.split(' ')[0]} <span className="wave">✦</span></h1><p>Voici ce qui se passe sur votre réseau aujourd’hui.</p></div><button className="primary-button" onClick={() => onNavigate('topology')}><span>⌘</span> Explorer la topologie <span>↗</span></button></div>
-    <section className="stat-grid">{stats.map((stat, index) => <article className={`stat-card stat-${index}`} key={stat.label}><div className="stat-top"><span>{stat.label}</span><span className="stat-icon">{stat.icon}</span></div><div className="stat-number">{stat.value}<small>{stat.label === 'Switchs connectés' ? '/3' : ''}</small></div><div className="stat-meta"><span className={index === 3 ? 'good-text' : 'trend'}>{index === 3 ? '✓ ' : '↗ '}{stat.trend}</span><span>{stat.meta}</span></div></article>)}</section>
+  const total = topology.machines.length; const switchTotal = topology.switches.length;
+  const pct = (value: number | undefined): string => value === undefined || value === 0 ? 'Stable' : `${value > 0 ? '+' : ''}${value.toLocaleString('fr-FR')} % sur l’heure`;
+  const stats = [{ label: 'Machines actives', value: summary.machines_actives, meta: `sur ${total} machine(s)`, icon: '▤', trend: pct(summary.tendances?.machines) }, { label: 'Switchs connectés', value: summary.switches_connectes, meta: 'OpenFlow 1.3', icon: '⌘', trend: summary.switches_connectes === switchTotal ? 'Tous connectés' : `${switchTotal - summary.switches_connectes} déconnecté(s)` }, { label: 'Règles actives', value: summary.regles_actives, meta: `sur ${switchTotal} switch(s)`, icon: '⇄', trend: 'Règles appliquées' }, { label: 'Alertes ouvertes', value: summary.alertes_ouvertes, meta: summary.alertes_ouvertes ? 'À examiner' : 'Aucune alerte', icon: '♧', trend: summary.alertes_ouvertes ? 'Voir la supervision' : 'Tout va bien' }];
+  return <><div className="welcome-row"><div><span className="eyebrow">{today} <i className="tiny-spark">✳</i> {topology.hotes[0]?.mode === 'reel' ? 'ESPACE RÉEL' : 'ESPACE SIMULÉ'}</span><h1>Bonjour, {name.split(' ')[0]} <span className="wave">✦</span></h1><p>Voici ce qui se passe sur votre réseau aujourd’hui.</p></div><button className="primary-button" onClick={() => onNavigate('topology')}><span>⌘</span> Explorer la topologie <span>↗</span></button></div>
+    <section className="stat-grid">{stats.map((stat, index) => <article className={`stat-card stat-${index}`} key={stat.label}><div className="stat-top"><span>{stat.label}</span><span className="stat-icon">{stat.icon}</span></div><div className="stat-number">{stat.value}<small>{stat.label === 'Switchs connectés' ? `/${switchTotal}` : ''}</small></div><div className="stat-meta"><span className={index === 3 ? 'good-text' : 'trend'}>{index === 3 ? '✓ ' : '↗ '}{stat.trend}</span><span>{stat.meta}</span></div></article>)}</section>
     <section className="dashboard-grid"><article className="panel traffic-panel"><div className="panel-heading"><div><span className="eyebrow">TRAFIC DU RÉSEAU</span><h2>Un réseau qui circule.</h2></div><span className="sample-count">{metrics.length} mesures · 60 min</span></div><div className="traffic-summary"><strong>{(summary.debit_total_bps / 1_000_000).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <small>Mbps</small></strong><span className="trend">{(summary.tendances?.debit ?? 0) >= 0 ? '↗' : '↘'} {Math.abs(summary.tendances?.debit ?? 0).toLocaleString('fr-FR')}% <i>sur l’heure</i></span></div><TrafficChart samples={metrics} /></article><article className="panel sync-panel"><div className="panel-heading"><div><span className="eyebrow">ÉTAT DU RÉSEAU</span><h2>État du réseau.</h2></div><span className="sync-icon">{summary.alertes_ouvertes ? '!' : '✓'}</span></div><div className="sync-status"><div className="sync-ring">{summary.alertes_ouvertes ? '!' : '✓'}</div><div><strong>{summary.alertes_ouvertes ? `${summary.alertes_ouvertes} alerte(s) active(s)` : 'Aucune alerte active'}</strong><p>État observé des switchs et des liens.</p></div></div><div className="sync-foot"><span><i className={summary.alertes_ouvertes ? 'vm-status-dot' : 'status-dot'}/> Collecte active</span><button className="text-button" onClick={() => onNavigate('monitoring')}>Supervision <span>→</span></button></div></article></section>
     <section className="dashboard-grid lower-grid"><article className="panel topology-preview"><div className="panel-heading"><div><span className="eyebrow">TOPOLOGIE</span><h2>Le réseau en un coup d’œil.</h2></div><button className="text-button" onClick={() => onNavigate('topology')}>Explorer <span>→</span></button></div><MiniTopology topology={topology} /></article><article className="panel operations-panel"><div className="panel-heading"><div><span className="eyebrow">ACTIVITÉ RÉCENTE</span><h2>Les dernières opérations.</h2></div>{role !== 'observateur' && <button className="text-button" onClick={() => onNavigate('operations')}>Tout voir <span>→</span></button>}</div>{role === 'observateur' ? <div className="observer-note">L’historique des opérations est réservé aux opérateurs.</div> : <div className="empty-operations"><span className="empty-clock">◷</span><div><strong>Tout est calme pour le moment.</strong><p>Les changements demandés apparaîtront ici.</p></div></div>}</article></section>
   </>;
@@ -210,20 +234,22 @@ function TrafficChart({ samples }: { samples: MetricSample[] }): React.JSX.Eleme
 function MiniTopology({ topology }: { topology: Topology }): React.JSX.Element {
   const width = Math.max(430, 20 + topology.switches.length * 216);
   return <div className="mini-flow"><svg viewBox={`0 0 ${width} 280`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${topology.switches.length} switchs et ${topology.machines.length} machines`}>
-    {topology.switches.slice(0, -1).map((sw, index) => <g key={`edge-${sw.id}`}><path className="network-edge" d={`M ${14 + index * 216 + 198} 75 C ${218 + index * 216} 75, ${218 + index * 216} 75, ${232 + index * 216} 75`} /><text className="link-label" x={216 + index * 216} y="63">{topology.liens[index]?.debit_mbps ?? 8.4} Mbps</text></g>)}
+    {topology.liens.map((link) => { const from = topology.switches.findIndex((sw) => sw.dpid === link.src?.dpid); const to = topology.switches.findIndex((sw) => sw.dpid === link.dst?.dpid);
+      if (from < 0 || to < 0 || from === to) return null; const left = Math.min(from, to); const right = Math.max(from, to); const x1 = 14 + left * 216 + 198; const x2 = 14 + right * 216; const y = 75 + (right - left - 1) * 14;
+      return <g key={`edge-${link.id}`}><path className="network-edge" d={`M ${x1} 75 C ${x1 + 14} ${y}, ${x2 - 14} ${y}, ${x2} 75`} /><text className="link-label" x={(x1 + x2) / 2} y={y - 12} textAnchor="middle">{link.etat !== 'actif' ? 'Coupé' : link.debit_mbps === null ? '—' : `${link.debit_mbps.toLocaleString('fr-FR')} Mbps`}</text></g>; })}
     {topology.switches.map((sw, index) => {
       const x = 14 + index * 216;
       const machines = topology.machines.filter((vm) => vm.switch_id === sw.id).slice(0, 2);
       return <g key={sw.id} transform={`translate(${x} 14)`}>
         <rect className="host-box" x="0" y="0" width="198" height="250" rx="16" />
-        <text className="host-title" x="12" y="18">HÔTE · SDN-SIM-01</text>
+        <text className="host-title" x="12" y="18">HÔTE · {(topology.hotes[0]?.nom ?? 'inconnu').toUpperCase()}</text>
         <rect className="switch-box" x="10" y="28" width="178" height="50" rx="11" />
         <circle className="switch-symbol-bg" cx="30" cy="53" r="12" />
         <text className="switch-symbol" x="30" y="57" textAnchor="middle">⌘</text>
         <text className="switch-title" x="49" y="50">{sw.nom}</text>
-        <circle className="online-dot" cx="52" cy="63" r="3" />
-        <text className="micro-label" x="60" y="66">Connecté</text>
-        <text className="micro-label" x="176" y="43" textAnchor="end">{sw.nombre_regles ?? 3} règles</text>
+        <circle className={sw.etat === 'actif' ? 'online-dot' : 'offline-dot'} cx="52" cy="63" r="3" />
+        <text className="micro-label" x="60" y="66">{sw.etat === 'actif' ? 'Connecté' : 'Déconnecté'}</text>
+        <text className="micro-label" x="176" y="43" textAnchor="end">{sw.nombre_regles ?? 0} règle(s)</text>
         {machines.map((vm, row) => <g key={vm.id} transform={`translate(12 ${96 + row * 63})`}>
           <rect className="machine-box" width="174" height="52" rx="10" />
           <rect className="machine-symbol-bg" x="8" y="13" width="26" height="26" rx="8" />

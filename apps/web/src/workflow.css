@@ -21,3 +21,8 @@
 .table-panel .status-pill{text-transform:capitalize}
 @media(max-width:900px){.policy-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.machine-create-form{grid-template-columns:1fr}.machine-create-form .primary-button{width:100%}.policy-grid{grid-template-columns:1fr}.policy-card{min-height:0}.impact-list{grid-template-columns:1fr}.row-actions{flex-wrap:wrap}}
+
+.data-state{min-height:320px;display:grid;place-items:center;align-content:center;gap:14px;color:var(--muted);font-size:13px}
+.offline-dot{fill:#c0392b}
+.monitoring-traffic{display:grid;grid-template-columns:1fr;gap:16px;margin-top:16px}
+.monitoring-traffic .panel-heading{padding:16px 18px 8px}
