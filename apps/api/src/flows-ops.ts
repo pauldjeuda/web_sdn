@@ -10,7 +10,8 @@ import { config } from './config.js';
  * RG3 : validation (RG5 + conflits) refaite côté worker, sous verrou, juste avant l'application.
  */
 export type FlowOperation = { id: string; type: string; cible_id: string; parametres: Record<string, unknown> | string };
-export const FLOW_TYPES = ['appliquer_regle', 'supprimer_regle'] as const;
+// `defaire_regle` n'est jamais enregistrée : c'est l'inverse d'`appliquer_regle` utilisé par le retour arrière (la règle redevient un brouillon).
+export const FLOW_TYPES = ['appliquer_regle', 'supprimer_regle', 'defaire_regle'] as const;
 export const isFlowType = (type: string): boolean => (FLOW_TYPES as readonly string[]).includes(type);
 export const protectedConfig = { cidrs: ['127.0.0.0/8', ...config.MANAGEMENT_CIDRS], ports: config.MANAGEMENT_PORTS };
 const ignore404 = (error: unknown): void => { if (!(error instanceof Error && error.message === 'ADAPTER_404')) throw error; };
@@ -37,7 +38,7 @@ export const lockTargetsFlow = async (item: FlowOperation): Promise<Array<[strin
 
 export async function validateFlow(item: FlowOperation): Promise<void> {
   const flow = await flowById(item.cible_id); await dpidOf(flow.switch_id);
-  if (item.type === 'supprimer_regle') { if (flow.etat === 'brouillon') throw new RefusedError('FLOW_NOT_APPLIED'); return; }
+  if (item.type === 'supprimer_regle' || item.type === 'defaire_regle') { if (flow.etat === 'brouillon') throw new RefusedError('FLOW_NOT_APPLIED'); return; }
   if (flow.etat === 'applique') throw new RefusedError('FLOW_ALREADY_APPLIED');
   const { id: _id, ...rule } = toRuleSpec(flow);
   if (!protectsManagement(rule, protectedConfig)) throw new RefusedError('RULE_PROTECTED_MANAGEMENT');
@@ -54,6 +55,7 @@ export async function verifyFlowOperation(item: FlowOperation): Promise<void> {
   const present = await observed(flow);
   if (item.type === 'appliquer_regle') { if (!present) throw new Error('VERIFICATION_FAILED:flow_missing'); return; }
   if (present) throw new Error('VERIFICATION_FAILED:flow_present');
+  if (item.type === 'defaire_regle') { await sequelize.query("UPDATE regles_flux SET etat='brouillon', statut_sync='a_appliquer', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } }); return; }
   await sequelize.query("UPDATE regles_flux SET etat='supprime', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
 }
 /** RG4 : une règle non appliquée redevient brouillon ; une règle supprimée est réinstallée. */
@@ -65,7 +67,7 @@ export async function compensateFlowOperation(item: FlowOperation): Promise<bool
     await sequelize.query("UPDATE regles_flux SET etat='brouillon', statut_sync='a_appliquer', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
     return true;
   }
-  await applyFlow(flow);
+  await applyFlow(flow); // supprimer_regle / defaire_regle : la règle est réinstallée
   return true;
 }
 export function normalizeRule(rule: RuleSpec): RuleSpec {

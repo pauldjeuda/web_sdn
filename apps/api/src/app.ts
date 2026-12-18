@@ -22,6 +22,7 @@ import { pickFreeIp, pickFreeMac } from './allocation.js';
 import { uniqueViolation } from './db-errors.js';
 import { registerTopologyRoutes } from './topology-routes.js';
 import { loadNetworkModel } from './network-model.js';
+import { registerRollbackRoutes } from './rollback-routes.js';
 import { registerPolicyRoutes } from './policies-routes.js';
 import { registerFlowRoutes } from './flows-routes.js';
 import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
@@ -492,34 +493,7 @@ api.get('/operations/:id', async (req, res) => {
   if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
   res.json({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) });
 });
-api.get('/operations/:id/rollback-preview', async (req, res) => {
-  const [item] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
-  if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
-  if (item.statut !== 'appliquee' || item.annulee_par_id) return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Cette opération ne peut pas être annulée.');
-  if (item.type !== 'appliquer_modele') return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Le retour arrière de ce type d’opération n’est pas disponible.');
-  const params = decoded(item.parametres) as { instance_id?: string } | null;
-  const flows = await selectRows<{ id: number; nom: string }>('SELECT id,nom FROM regles_flux WHERE instance_politique_id=:instance AND etat<>\'supprime\'', { instance: params?.instance_id });
-  res.json({ operation_id: item.id, plan: flows.map((flow) => ({ action: 'supprimer_flux', nom: flow.nom })), dependantes: [], cascade_requise: false });
-});
-api.post('/operations/:id/rollback', async (req, res) => {
-  const [original] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
-  if (!original) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
-  if (original.statut !== 'appliquee' || original.annulee_par_id || original.type !== 'appliquer_modele') return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Cette opération ne peut pas être annulée.');
-  const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
-  const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
-  if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
-  const pendingRollback = await selectRows<{ id: string }>("SELECT id FROM operations WHERE operation_parente_id=:id AND type='annuler' AND statut IN ('en_attente','validation','application','verification','retour_arriere') LIMIT 1", { id: original.id });
-  if (pendingRollback[0]) return problem(res, 409, 'TARGET_BUSY', 'Un retour arrière est déjà en cours.', { operation_id: pendingRollback[0].id });
-  const rollbackId = randomUUID();
-  const operationInput = { type: 'annuler', targetType: original.cible_type, targetId: original.cible_id, user: req.user as User };
-  await sequelize.query(
-    `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,operation_parente_id,cle_idempotence,debut)
-     VALUES (:id,'annuler',:targetType,:targetId,:params,NULL,JSON_ARRAY(),'en_attente',NULL,:author,:parent,:key,NOW(3))`,
-    { replacements: { id: rollbackId, targetType: original.cible_type, targetId: original.cible_id, params: JSON.stringify({ operation_id: original.id }), author: req.user?.id, parent: original.id, key } },
-  );
-  await publishOperation(rollbackId, operationInput);
-  return res.status(202).setHeader('Location', `/api/v1/operations/${rollbackId}`).json({ operation_id: rollbackId, status: 'en_attente' });
-});
+registerRollbackRoutes(api, { problem, selectRows, validIdempotency, publishOperation });
 
 api.get('/audit', async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));

@@ -17,6 +17,8 @@ type OperationRow = {
   etat_precedent: Record<string, unknown> | string | null; etapes: Array<Record<string, unknown>> | string;
   statut: string; auteur_id: string; auteur_email?: string; operation_parente_id: string | null;
 };
+import { inverseOf, type Virtual } from './rollback-inverse.js';
+import { isRollbackable, loadOp, markRolledBack, type OpRow } from './rollback.js';
 import { deleteMeters, metersOf, putMeters, removeInstanceOnController, restoreInstanceOnController, verifyInstanceRemoved } from './policies-ops.js';
 import { applyFlowOperation, compensateFlowOperation, isFlowType, lockTargetsFlow, validateFlow, verifyFlowOperation } from './flows-ops.js';
 import { applyTopology, compensateTopology, isTopologyType, lockTargetsTopology, validateTopology, verifyTopology } from './topology-ops.js';
@@ -113,17 +115,42 @@ async function compensatePolicy(params: Record<string, unknown>): Promise<boolea
   return true;
 }
 
-async function processRollback(item: OperationRow, params: Record<string, unknown>): Promise<void> {
-  const original = await operation(String(params.operation_id));
-  const originalParams = jsonObject(original.parametres) ?? {};
-  if (original.type === 'appliquer_modele') {
-    const flows = await rows<FlowRow>("SELECT * FROM regles_flux WHERE instance_politique_id=:instance AND etat<>'supprime' ORDER BY id DESC", { instance: String(originalParams.instance_id) });
-    for (const flow of flows) await deleteFlowSafe(flow);
-    await deleteMeters(metersOf(originalParams));
-    await sequelize.query('UPDATE operations SET annulee_par_id=:rollback WHERE id=:original', { replacements: { rollback: item.id, original: original.id } });
-    return;
+/** Retour arrière (CU7) : chaque étape (dépendantes d'abord) est validée, appliquée puis vérifiée comme une opération ordinaire. */
+const stepIds = (params: Record<string, unknown>): string[] => (Array.isArray(params.steps) ? params.steps.map(String) : [String(params.operation_id)]);
+const asRow = (virtual: Virtual, original: OpRow, item: OperationRow): OperationRow => ({ id: original.id, type: virtual.type, cible_type: virtual.cible_type, cible_id: virtual.cible_id, parametres: virtual.parametres, etat_precedent: null, etapes: [], statut: 'application', auteur_id: item.auteur_id, operation_parente_id: item.id });
+async function validateRollback(params: Record<string, unknown>): Promise<void> {
+  for (const id of stepIds(params)) {
+    const original = await loadOp(id); if (!original) throw new RefusedError('OPERATION_NOT_FOUND');
+    if (!isRollbackable(original.type)) throw new RefusedError('OPERATION_NOT_ROLLBACKABLE');
+    if (original.statut !== 'appliquee') throw new RefusedError('OPERATION_NOT_APPLIED');
+    if (original.annulee_par_id) throw new RefusedError('ALREADY_ROLLED_BACK');
   }
-  throw new Error('OPERATION_NOT_ROLLBACKABLE');
+}
+async function rollbackLockKeys(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {
+  const keys = new Set<string>();
+  for (const id of stepIds(params)) {
+    const original = await loadOp(id); if (!original) continue;
+    const { virtual } = await inverseOf(original).catch(() => ({ virtual: undefined }));
+    if (virtual) for (const key of await lockKeysFor(asRow(virtual, original, item), virtual.parametres)) keys.add(key);
+  }
+  return [...keys];
+}
+async function processRollback(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  for (const id of stepIds(params)) {
+    const original = await loadOp(id);
+    if (!original || original.statut !== 'appliquee' || original.annulee_par_id) throw new Error(`ROLLBACK_FAILED:${id}:operation_modifiee`);
+    const { virtual, prepare } = await inverseOf(original); const row = asRow(virtual, original, item);
+    let undo: (() => Promise<void>) | undefined;
+    try { undo = await prepare?.(); await validate(row, virtual.parametres); }
+    catch (error) { await undo?.(); throw new Error(`ROLLBACK_FAILED:${original.type}:${message(error)}`); }
+    try { await apply(row, virtual.parametres); await verify(row, virtual.parametres); }
+    catch (error) {
+      await compensate(row, virtual.parametres).catch(() => undefined); await undo?.();
+      throw new Error(`ROLLBACK_FAILED:${original.type}:${message(error)}`);
+    }
+    await markRolledBack(original.id, item.id);
+    await appendAudit({ authorId: item.auteur_id, authorEmail: item.auteur_email ?? 'systeme@sdn.local', action: 'operation.annulee', targetType: original.cible_type, targetId: original.cible_id, operationId: item.id, before: { operation: original.id, type: original.type }, after: { statut: 'annulee' } });
+  }
 }
 
 async function repairDrift(item: DriftItem): Promise<void> {
@@ -175,6 +202,7 @@ async function lockKeysFor(item: OperationRow, params: Record<string, unknown>):
   if (isFlowType(item.type)) return (await lockTargetsFlow(item)).map(([type, id]) => lockKey(type, id));
   if (item.type === 'appliquer_modele' || item.type === 'retirer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
   if (item.type === 'reconcilier') return [lockKey('hotes', item.cible_id)];
+  if (item.type === 'annuler') return rollbackLockKeys(item, params);
   return [lockKey(item.cible_type, item.cible_id)];
 }
 /** Validation (RG3, avant application) : toute cause de refus lève RefusedError. */
@@ -186,10 +214,7 @@ async function validate(item: OperationRow, params: Record<string, unknown>): Pr
   } else if (item.type === 'appliquer_modele' || item.type === 'retirer_modele') {
     if (!(await policyFlows(params)).length) throw new RefusedError('POLICY_EMPTY');
   } else if (item.type === 'annuler') {
-    const original = await operation(String(params.operation_id)).catch(() => null);
-    if (!original) throw new RefusedError('OPERATION_NOT_FOUND');
-    if (original.statut !== 'appliquee') throw new RefusedError('OPERATION_NOT_ROLLBACKABLE');
-    if (original.type !== 'appliquer_modele') throw new RefusedError('OPERATION_NOT_ROLLBACKABLE');
+    await validateRollback(params);
   } else if (item.type === 'reconcilier') {
     if (typeof params.report_id !== 'string' || !(await readReport(params.report_id))) throw new RefusedError('RECONCILIATION_REPORT_EXPIRED');
   } else throw new RefusedError(`UNSUPPORTED_OPERATION:${item.type}`);
