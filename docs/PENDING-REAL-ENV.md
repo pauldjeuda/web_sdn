@@ -14,6 +14,7 @@ Les vérifications ci-dessous restent à réaliser sur un hôte Linux de test di
 - [ ] Création/suppression de bridge avec DPID imposé (`PUT/DELETE /infra/bridges/{nom}`, `other-config:datapath-id`) et rattachement d'une VM à chaud (`PUT/DELETE /infra/vms/{nom}/attachment`).
 - [ ] Règles de circulation (phase 4) : appliquer une règle `drop` TCP depuis l'UI, vérifier avec `ovs-ofctl -O OpenFlow13 dump-flows <pont>` la présence du flux (cookie `0x…` de la règle) puis, depuis une VM, que le trafic est bloqué (`nc -zv`), enfin retirer la règle et vérifier la disparition du flux.
 - [ ] Modèles de politiques (phase 5) : appliquer une limitation de débit à une VM, vérifier `ovs-ofctl -O OpenFlow13 dump-meters <pont>` puis mesurer le débit avec `iperf3` (doit rester sous la limite) ; appliquer un pare-feu « tout bloquer sauf TCP 80 » et vérifier avec `nc -zv` ; isolation de groupe entre deux VM de switchs différents (`ping`).
+- [ ] Retour arrière (phase 6) : sur un hôte réel, annuler la création d'une machine (domaine libvirt supprimé), la suppression d'un switch (pont recréé) et une règle (`ovs-ofctl dump-flows`), avec et sans cascade.
 - [ ] mTLS : lancer `scripts/real/gen-certs.sh`, configurer client/serveur puis vérifier le handshake avec `openssl s_client`.
 - [ ] Performance réelle : ajouter/valider le script de mesure, puis mesurer le p95 des opérations après déploiement ; cible < 5 000 ms.
 - [ ] Multi-hôtes : vérifier les tunnels VXLAN/GRE avec `ip -d link show type vxlan` et `ip -d link show type gre` après implémentation du pilote.

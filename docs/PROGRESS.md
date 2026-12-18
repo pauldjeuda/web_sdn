@@ -54,3 +54,7 @@ Voir [`phases/04.md`](phases/04.md). CRUD des règles, aperçu d'impact, conflit
 ## 17 décembre 2026 — Phase 5 (modèles de politiques CU6)
 
 Voir [`phases/05.md`](phases/05.md). Catalogue en base, isolation (totale/groupe inter-switchs), pare-feu simple, limitation de débit (meters), retrait et retour arrière, interface à onglets. 98 tests d’intégration, 50 unitaires, 4 e2e verts. Plusieurs défauts de fond corrigés (groupe inter-switchs, sonde TCP, état des switchs, brouillons orphelins).
+
+## 18 décembre 2026 — Phase 6 (retour arrière CU7)
+
+Voir [`phases/06.md`](phases/06.md). Annulation de tous les types d'opérations par opération inverse, aperçu, cascade confirmée, vérification. 109 tests d'intégration, 50 unitaires, 5 e2e verts.

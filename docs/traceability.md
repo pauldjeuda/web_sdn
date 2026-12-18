@@ -17,7 +17,7 @@
 | BF11 Audit | `apps/api/src/audit.ts`, `apps/api/src/migrate.ts`, `docker/mysql/001-schema.sql` | Partiel : journal append-only, déclencheurs, privilèges MySQL et vérification de chaîne ; tests de sécurité de modification et de falsification à faire. Parcours E2E de vérification réussi. |
 | BF12 Resynchronisation | `apps/api/src/reconciliation.ts`, `apps/api/src/app.ts`, `apps/api/src/worker.ts`, `apps/web/src/App.tsx` | Partiel : comparaison périodique et manuelle, rapport Redis, marquage des écarts, alerte `DRIFT_DETECTED`, réparation des machines/flux gérés et remise des flux après redémarrage contrôleur. Correction des switches/liens, détection de reconnexion par switch et tests de pannes supplémentaires à faire. |
 | CU1–CU9 | `apps/web/src/App.tsx`, `apps/api/src/app.ts` | Partiel : certaines pages et le parcours E2E machine/isolation/annulation sont fonctionnels ; tous les parcours utilisateur du prompt ne sont pas couverts. |
-| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/access.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | RG1 : testée (phase 1). RG2 : testée (phase 1). RG5 : testée (phase 1, `RG5 …`). RG6 : refus d'accès et échecs de connexion journalisés ; falsification à tester (phase 8). RG3, RG4, RG7, RG8 : implémentées par endroits, tests nommés à venir (phases 2, 6, 9). |
+| RG1–RG8 | `apps/api/src/app.ts`, `apps/api/src/access.ts`, `apps/api/src/worker.ts`, `apps/api/src/audit.ts`, `packages/netmodel/src` | RG1 : testée (phase 1). RG2 : testée (phase 1). RG5 : testée (phase 1, `RG5 …`). RG6 : refus d'accès et échecs de connexion journalisés ; falsification à tester (phase 8). RG4 : testée (phase 6, `RG4 …`). RG3, RG7, RG8 : implémentées par endroits, tests nommés à venir (phases 2, 9). |
 | BNF sécurité, performance, fiabilité, utilisabilité | configuration, Compose, API, UI et scripts | Partiel : secrets locaux ignorés par Git, images Node non-root et plusieurs protections applicatives ; audits complets, mesure p95 < 5 s, charge, accessibilité et couverture ≥ 80 % à faire. |
 
 ## Vérifications présentes
@@ -59,3 +59,10 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 | IP/MAC **sans collision** par hôte | `allocation.ts` ; verrou de ligne sur l'hôte ; unicité des éléments actifs (migration 004) | `allocation.test.ts`, `CU4 créations simultanées…` |
 | **React Flow** : positions, glisser-déposer, états en couleur, mini-carte, auto-disposition | `TopologyEditor.tsx`, `topology-layout.ts`, `PUT /topology/positions` | `topology-layout.test.ts`, e2e `topologie.spec.mjs` |
 | **Console** : ticket à usage unique, pont WS authentifié, RBAC ; console factice explicite en simulé | `POST /topology/machines/{id}/console`, `console-proxy.ts`, `/ws/console`, `MachineConsole.tsx` (noVNC) | `console-proxy.test.ts`, `topologie.int.test.ts` (console, RBAC, WS sans ticket), e2e |
+
+## CU7 — Retour arrière (phase 6)
+
+| Exigence | Implémentation | Tests |
+|---|---|---|
+| Aperçu, cascade, vérification | `rollback*.ts`, `worker.ts` (`processRollback`) | `apps/api/test/int/rollback.int.test.ts` (`CU7 …`, `RG4 …`) |
+| Interface | `OperationsPage.tsx` | `retour-arriere.spec.mjs` |
