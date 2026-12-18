@@ -142,6 +142,10 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
 
   await page.getByRole('button', { name: /Opérations/ }).click();
   await page.getByRole('row').filter({ hasText: appliedPolicy.id.slice(0, 8) }).getByRole('button', { name: 'Annuler' }).click();
+  await expect(page.getByRole('heading', { name: 'Annuler cette opération' })).toBeVisible();
+  const cascadeBox = page.getByLabel('Je confirme l’annulation en cascade');
+  if (await cascadeBox.isVisible()) await cascadeBox.check();
+  await page.getByRole('button', { name: 'Confirmer l’annulation' }).click();
   let rollback;
   await expect.poll(async () => {
     const result = await requestJson(await page.request.get('/api/v1/operations'));
