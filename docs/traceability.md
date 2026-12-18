@@ -66,3 +66,11 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 |---|---|---|
 | Aperçu, cascade, vérification | `rollback*.ts`, `worker.ts` (`processRollback`) | `apps/api/test/int/rollback.int.test.ts` (`CU7 …`, `RG4 …`) |
 | Interface | `OperationsPage.tsx` | `retour-arriere.spec.mjs` |
+
+## CU2/CU3 — Supervision (phase 7)
+
+| Exigence | Implémentation | Tests |
+|---|---|---|
+| Débits par port et par lien, historique 24 h | `port-rates.ts`, `metrics-routes.ts`, `monitoring.ts` | `port-rates.test.ts`, `supervision.int.test.ts` (`CU2 …`, `CU3 …`) |
+| Topologie en direct (WebSocket) | `monitoring.ts` (`topology.changed`), `App.tsx` | `supervision.int.test.ts` (lien coupé) |
+| Aucune donnée factice | `App.tsx`, `app.ts` (`/topology`) | `supervision.int.test.ts`, `supervision.spec.mjs` |

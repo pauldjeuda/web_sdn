@@ -58,3 +58,7 @@ Voir [`phases/05.md`](phases/05.md). Catalogue en base, isolation (totale/groupe
 ## 18 décembre 2026 — Phase 6 (retour arrière CU7)
 
 Voir [`phases/06.md`](phases/06.md). Annulation de tous les types d'opérations par opération inverse, aperçu, cascade confirmée, vérification. 109 tests d'intégration, 50 unitaires, 5 e2e verts.
+
+## 18 décembre 2026 — Phase 7 (supervision CU2/CU3)
+
+Voir [`phases/07.md`](phases/07.md). Topologie poussée en direct, débits par port et par lien, suppression de toutes les données factices de l'interface. 115 tests d'intégration, 53 unitaires, 6 e2e verts.
