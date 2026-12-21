@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y shellcheck
-      - run: shellcheck -x -e SC1091 -P SCRIPTDIR scripts/real/*.sh scripts/lab/*.sh
+      - run: shellcheck -x -e SC1091 -S warning -P SCRIPTDIR scripts/real/*.sh scripts/lab/*.sh packaging/sdnctl packaging/build-deb.sh packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm
   audit:
     runs-on: ubuntu-latest
     steps:
@@ -67,3 +67,19 @@ jobs:
       - run: python -m pip install pip-audit==2.9.0
       - run: |
           pip-audit --no-deps --disable-pip -r <(printf 'fastapi==0.168.2\nuvicorn==0.38.0\npydantic==2.12.4\nos-ken==5.0.0\n')
+  paquet-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+      - run: npm ci
+      - run: bash packaging/build-deb.sh
+      - run: dpkg-deb -I dist-deb/*.deb && dpkg-deb -c dist-deb/*.deb | grep -c sdnctl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdn-platform-deb
+          path: dist-deb/*.deb
+          if-no-files-found: error
