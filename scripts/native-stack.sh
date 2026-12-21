@@ -73,10 +73,15 @@ SQL
   echo "Pile native démarrée : https://localhost:8443 (HTTP :8080 redirige ; CA : $RUN/certs/ca.crt) (journaux : $RUN/logs)"
 }
 
+# Arrête un processus et toute sa descendance (npm -> sh -> node) : sinon des serveurs orphelins survivent.
+descendants() { local child; for child in $(pgrep -P "$1" 2>/dev/null); do descendants "$child"; echo "$child"; done; }
+kill_tree() { local pid="$1"; # shellcheck disable=SC2046
+  kill $(descendants "$pid") "$pid" 2>/dev/null || true; }
+
 stop() {
   [ -f "$RUN/nginx.pid" ] && kill "$(cat "$RUN/nginx.pid")" 2>/dev/null || true
   for n in worker api simulator redis mysql; do
-    [ -f "$RUN/$n.pid" ] && kill "$(cat "$RUN/$n.pid")" 2>/dev/null || true
+    [ -f "$RUN/$n.pid" ] && kill_tree "$(cat "$RUN/$n.pid")"
   done
 }
 
@@ -88,8 +93,9 @@ restart_app() {
   (cd "$ROOT" && npm run build >"$RUN/logs/build.log" 2>&1)
   (cd "$ROOT/apps/api" && npm run migrate >"$RUN/logs/migrate.log" 2>&1)
   kill_port 3000; kill_port 9000
-  [ -f "$RUN/worker.pid" ] && kill "$(cat "$RUN/worker.pid")" 2>/dev/null || true
-  pkill -f "node dist/worker.js" 2>/dev/null || true
+  [ -f "$RUN/worker.pid" ] && kill_tree "$(cat "$RUN/worker.pid")"
+  [ -f "$RUN/api.pid" ] && kill_tree "$(cat "$RUN/api.pid")"
+  [ -f "$RUN/simulator.pid" ] && kill_tree "$(cat "$RUN/simulator.pid")"
   sleep 2
   WORKDIR=. SIMULATOR_PORT=9000 spawn simulator npm run start --workspace=@sdn/simulator
   wait_port 9000

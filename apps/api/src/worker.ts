@@ -378,5 +378,7 @@ void reconcileOnSchedule();
 void watchControllerRestart();
 
 async function shutdown(): Promise<void> { clearInterval(reconcileTimer); clearInterval(controllerWatchTimer); await worker.close(); await operationsQueue.close(); await lockStore.quit(); await closeEventPublisher(); await sequelize.close(); }
-process.once('SIGTERM', () => { void shutdown(); });
-process.once('SIGINT', () => { void shutdown(); });
+// Arrêt propre puis sortie explicite : un minuteur ou une connexion résiduelle ne doit pas laisser un worker orphelin.
+const stop = (): void => { setTimeout(() => process.exit(1), 10_000).unref(); void shutdown().then(() => process.exit(0), () => process.exit(1)); };
+process.once('SIGTERM', stop);
+process.once('SIGINT', stop);
