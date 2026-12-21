@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { createState, addFault, nextPort, listLinks, type SimulatorState } from './state.js';
+import { createState, addFault, nextPort, listLinks, deleteFlow, type SimulatorState } from './state.js';
 import { evaluatePath, type NetworkModel } from '@sdn/netmodel';
 import type { ObservedFlow } from '@sdn/shared';
 
@@ -55,7 +55,7 @@ app.put('/controller/switches/:dpid/flows/:cookie', (req, res) => {
   const cookie = String(req.params.cookie); const next: ObservedFlow = { cookie, table_id: Number(body.table_id ?? 0), priority: body.priority, match: body.match, actions: body.actions, packet_count: 0, byte_count: 0, duration_sec: 0 };
   state.flows.get(bridge.name)?.set(cookie, next); res.json({ status: 'ok' });
 });
-app.delete('/controller/switches/:dpid/flows/:cookie', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (bridge) state.flows.get(bridge.name)?.delete(String(req.params.cookie)); res.status(204).end(); });
+app.delete('/controller/switches/:dpid/flows/:cookie', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (bridge) deleteFlow(state.flows.get(bridge.name), String(req.params.cookie)); res.status(204).end(); });
 app.put('/controller/switches/:dpid/meters/:meterId', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' }); state.meters.get(bridge.name)?.set(Number(req.params.meterId), { rate_kbps: Number(req.body.rate_kbps), burst_kb: Number(req.body.burst_kb) }); res.json({ status: 'ok' }); });
 app.delete('/controller/switches/:dpid/meters/:meterId', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (bridge) state.meters.get(bridge.name)?.delete(Number(req.params.meterId)); res.status(204).end(); });
 app.get('/controller/switches/:dpid/stats/ports', (req, res) => {
