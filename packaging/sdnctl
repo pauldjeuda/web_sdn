@@ -90,6 +90,7 @@ SQL
     sed -e 's#^NODE_ENV=.*#NODE_ENV=production#' \
         -e "s#^APP_BASE_URL=.*#APP_BASE_URL=https://$host:8443#" \
         -e 's#^DB_HOST=.*#DB_HOST=127.0.0.1#' \
+        -e 's#^DB_ALLOW_PUBLIC_KEY_RETRIEVAL=.*#DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true#' \
         -e "s#^DB_NAME=.*#DB_NAME=$DB_NAME#" \
         -e "s#^DB_APP_USER=.*#DB_APP_USER=${DB_NAME}_app#" \
         -e "s#^DB_MIGRATOR_USER=.*#DB_MIGRATOR_USER=${DB_NAME}_migrator#" \
