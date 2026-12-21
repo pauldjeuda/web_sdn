@@ -28,11 +28,10 @@
 - `apps/web/test/e2e/isolation.spec.mjs` : un parcours Playwright sur Compose simulé, incluant métriques, WebSocket, ouverture/résolution d’alerte, succès, retour arrière et compensation.
 - `npm run check` : lint, typecheck et Vitest.
 - `npm run e2e` : 1 test Playwright réussi.
-- `services/agent/tests` : 4 tests FakeRunner réussis ; Ruff et `mypy --strict sdn_agent` passent.
-- `services/ryu-app/tests` : 2 tests de messages OpenFlow factices réussis ; Ruff passe.
-- Les suites Python ont été exécutées dans un venv Python 3.14 ; les versions cibles déclarées (agent 3.12, Ryu 3.9–3.10) restent à vérifier.
+- `services/agent/tests` : 23 tests (mêmes contrats sur backend mémoire et faux système réel, tests sur OVS réel en laboratoire) ; Ruff et `mypy --strict` passent (Python 3.12).
+- `services/controller/tests` : 33 tests (traduction OpenFlow, cœur, REST, mTLS, processus os-ken réel avec commutateur filaire, laboratoire OVS réel) ; Ruff et mypy passent (Python 3.12).
 
-La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). Les composants agent/Ryu et les opérations sur KVM/OVS sont explicitement non validés en environnement réel.
+La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL-ENV.md). Les opérations libvirt/KVM et le datapath noyau sur KVM/OVS sont explicitement non validés en environnement réel.
 
 ## Phase 2 — alignement sur le cahier de conception
 
@@ -84,3 +83,13 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 | Journal filtrable, export signé | `audit.ts`, `audit-export.ts`, `audit-routes.ts` | `journal.int.test.ts` (`RG6 …`) |
 | Falsification détectée | `audit-chain.ts`, déclencheurs `journal_audit_no_*` | `audit-integrity.test.ts` (`RG6 …`), `journal.int.test.ts` |
 | Limitation des connexions (échecs seulement) | `ratelimit.ts` (`refund`) | `comptes.int.test.ts` (`RG1 …`) |
+
+## Phase 10 — mode réel
+
+| Exigence | Réalisation | Statut |
+|---|---|---|
+| Agent d'infrastructure conforme à `infra.yaml` | `services/agent` (backends mémoire/réel, pilotes OVS et libvirt, mTLS) | OVS validé en espace utilisateur ; libvirt non validé en réel |
+| Contrôleur os-ken (ADR-003/005) | `services/controller` (traduction, cœur, REST mTLS, découverte de liens, meters, statistiques) | Validé face à OVS réel (espace utilisateur) |
+| Plateforme en `INFRA_MODE=real` | `adapter-client.ts`, `config.ts`, `topology-ops.ts`, `worker.ts` | `apps/api/test/lab/real-lab.lab.test.ts` : 7 scénarios (pont, lien, flux, dérives, recréation, suppression) |
+| Installation reproductible | `scripts/real/install-*.sh`, `deploy/systemd/*` | Exécutée avec `--skip-system` ; hôte réel non validé |
+| Contrat d'adaptateur | `services/simulator/src/contract-check.ts` | 30 vérifications : simulateur, agent mémoire (mTLS), laboratoire |

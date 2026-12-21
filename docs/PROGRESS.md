@@ -70,3 +70,7 @@ Voir [`phases/08.md`](phases/08.md). Suppression de compte, dernier administrate
 ## 21 décembre 2026 — Phase 9 (réconciliation complète CU8)
 
 Voir [`phases/09.md`](phases/09.md). Réparation des switchs, liens, machines et flux, éléments non gérés jamais modifiés, correction ciblée, réapplication d’une règle, historique, nouvelles pannes du simulateur. 136 tests d’intégration, 63 unitaires, 8 e2e verts.
+
+## 21 décembre 2026 — Phase 10 (mode réel)
+
+Voir [`phases/10.md`](phases/10.md). Agent et contrôleur os-ken réécrits, mTLS, scripts d'installation et unités systemd, laboratoire avec un vrai Open vSwitch (espace utilisateur) : 7 scénarios réels verts. libvirt/KVM et datapath noyau restent **NON VALIDÉS EN ENVIRONNEMENT RÉEL**.

@@ -9,4 +9,4 @@
 7. Voir la topologie simulée et parcourir les pages disponibles.
 8. Sans Docker (pile native, Linux avec `mysqld`, `redis-server`, `nginx`) : `scripts/native-stack.sh start`, puis `npm run test:int` (tests de sécurité d’intégration) et `E2E_CHROMIUM_PATH=… npm run e2e`.
 
-Le mode courant est simulé. Les composants KVM/OVS/Ryu sont **NON VALIDÉS EN ENVIRONNEMENT RÉEL** ; voir `docs/PENDING-REAL-ENV.md`.
+Le mode courant est simulé. Les composants KVM/OVS/os-ken sont **NON VALIDÉS EN ENVIRONNEMENT RÉEL** ; voir `docs/PENDING-REAL-ENV.md`.
