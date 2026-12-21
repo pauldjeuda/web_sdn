@@ -16,11 +16,24 @@ class FakeRunner:
 def test_bridge_commands_are_argv_and_secure():
     runner = FakeRunner()
     OvsDriver(runner).put_bridge("br-int", "tcp:10.0.0.2:6653")
-    assert runner.calls == [[
-        "ovs-vsctl", "--may-exist", "add-br", "br-int", "--",
-        "set", "bridge", "br-int", "protocols=OpenFlow13", "fail_mode=secure", "--",
-        "set-controller", "br-int", "tcp:10.0.0.2:6653",
-    ]]
+    assert runner.calls == [
+        [
+            "ovs-vsctl",
+            "--may-exist",
+            "add-br",
+            "br-int",
+            "--",
+            "set",
+            "bridge",
+            "br-int",
+            "protocols=OpenFlow13",
+            "fail_mode=secure",
+            "--",
+            "set-controller",
+            "br-int",
+            "tcp:10.0.0.2:6653",
+        ]
+    ]
 
 
 def test_domain_xml_uses_elementtree_fields():

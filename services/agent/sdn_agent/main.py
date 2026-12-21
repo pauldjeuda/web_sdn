@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+import os
 import secrets
 import shutil
 
@@ -24,22 +25,32 @@ def build_backend(runner: ProcessRunner | None = None) -> Backend:
         return MemoryBackend()
     shared = runner or ProcessRunner()
     return RealBackend(
-        OvsDriver(shared), LibvirtDriver(shared, settings.disks_dir), settings.images_dir,
-        shutil.which("ovs-vsctl") is not None, shutil.which("virsh") is not None,
-        "tcp:127.0.0.1:6653",
+        OvsDriver(shared, settings.ovs_datapath_type or None),
+        LibvirtDriver(shared, settings.disks_dir),
+        settings.images_dir,
+        shutil.which("ovs-vsctl") is not None,
+        shutil.which("virsh") is not None,
+        os.getenv("CONTROLLER_TARGET", "tcp:127.0.0.1:6653"),
     )
 
 
 def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> None:
     token = load_settings().token
-    if not token or credentials is None or not secrets.compare_digest(credentials.credentials, token):
+    if (
+        not token
+        or credentials is None
+        or not secrets.compare_digest(credentials.credentials, token)
+    ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="UNAUTHORIZED")
 
 
 class BridgeSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dpid: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
-    controller_target: str = Field(default="tcp:127.0.0.1:6653", pattern=r"^(tcp|ssl):[a-zA-Z0-9.:_-]+:[0-9]{2,5}$")
+    controller_target: str = Field(
+        default=os.getenv("CONTROLLER_TARGET", "tcp:127.0.0.1:6653"),
+        pattern=r"^(tcp|ssl):[a-zA-Z0-9.:_-]+:[0-9]{2,5}$",
+    )
     protocols: str = Field(default="OpenFlow13", pattern=r"^OpenFlow13$")
     fail_mode: str = Field(default="secure", pattern=r"^secure$")
 
@@ -97,8 +108,14 @@ def create_app(backend: Backend | None = None) -> FastAPI:
             raise RuntimeError("AGENT_MODE must be simulated or real")
         yield
 
-    app = FastAPI(title="SDN Infrastructure Agent", version="0.2.0", lifespan=lifespan,
-                  docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="SDN Infrastructure Agent",
+        version="0.2.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     state = backend or build_backend()
     auth = [Depends(authorize)]
 

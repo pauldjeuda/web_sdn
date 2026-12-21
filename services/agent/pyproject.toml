@@ -18,3 +18,10 @@ files = ["sdn_agent"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["sdn_agent", "sdn_agent.drivers"]

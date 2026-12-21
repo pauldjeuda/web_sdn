@@ -1,4 +1,5 @@
 """Deux implémentations du contrat `infra.yaml` : mémoire (démonstration) et système réel."""
+
 from datetime import datetime, timezone
 from typing import Protocol
 
@@ -38,7 +39,13 @@ class MemoryBackend:
         self.serial = 0
 
     def health(self) -> dict[str, object]:
-        return {"status": "ok", "version": "0.2.0", "mode": "simulated", "libvirt": False, "ovs": False}
+        return {
+            "status": "ok",
+            "version": "0.2.0",
+            "mode": "simulated",
+            "libvirt": False,
+            "ovs": False,
+        }
 
     def _ports(self, bridge: str) -> list[dict[str, object]]:
         return self.bridges[bridge]["ports"]  # type: ignore[return-value]
@@ -49,7 +56,9 @@ class MemoryBackend:
     def inspect(self) -> dict[str, object]:
         return {
             "bridges": [dict(b) for b in self.bridges.values()],
-            "vms": [{k: v for k, v in vm.items() if k not in {"port_no"}} for vm in self.vms.values()],
+            "vms": [
+                {k: v for k, v in vm.items() if k not in {"port_no"}} for vm in self.vms.values()
+            ],
             "collected_at": now(),
         }
 
@@ -76,12 +85,21 @@ class MemoryBackend:
         a, b = spec["bridge_a"], spec["bridge_b"]
         if a not in self.bridges or b not in self.bridges or a == b:
             raise NotFound("BRIDGE_NOT_FOUND")
-        for bridge, port, peer in ((a, spec["port_a"], spec["port_b"]), (b, spec["port_b"], spec["port_a"])):
+        for bridge, port, peer in (
+            (a, spec["port_a"], spec["port_b"]),
+            (b, spec["port_b"], spec["port_a"]),
+        ):
             if not any(p["name"] == port for p in self._ports(bridge)):
-                self._ports(bridge).append({
-                    "port_no": self._next_port(bridge), "name": port, "mac": "", "state": "up",
-                    "type": "patch", "peer": peer,
-                })
+                self._ports(bridge).append(
+                    {
+                        "port_no": self._next_port(bridge),
+                        "name": port,
+                        "mac": "",
+                        "state": "up",
+                        "type": "patch",
+                        "peer": peer,
+                    }
+                )
 
     def delete_link(self, name: str, port_a: str, port_b: str) -> None:
         for bridge in self.bridges.values():
@@ -104,10 +122,15 @@ class MemoryBackend:
             "memoire_mo": spec["memoire_mo"],
         }
         if not any(p["name"] == port for p in self._ports(bridge)):
-            self._ports(bridge).append({
-                "port_no": self._next_port(bridge), "name": port, "mac": str(spec["mac"]).lower(),
-                "state": "up", "type": "vm",
-            })
+            self._ports(bridge).append(
+                {
+                    "port_no": self._next_port(bridge),
+                    "name": port,
+                    "mac": str(spec["mac"]).lower(),
+                    "state": "up",
+                    "type": "vm",
+                }
+            )
 
     def vm_action(self, name: str, action: str) -> None:
         if name not in self.vms:
@@ -130,9 +153,15 @@ class MemoryBackend:
             raise NotFound("NOT_FOUND")
         self._drop_port(vm)
         vm["bridge"], vm["port"] = bridge, port
-        self._ports(bridge).append({
-            "port_no": self._next_port(bridge), "name": port, "mac": vm["mac"], "state": "up", "type": "vm",
-        })
+        self._ports(bridge).append(
+            {
+                "port_no": self._next_port(bridge),
+                "name": port,
+                "mac": vm["mac"],
+                "state": "up",
+                "type": "vm",
+            }
+        )
 
     def detach(self, name: str) -> None:
         vm = self.vms.get(name)
@@ -144,25 +173,43 @@ class MemoryBackend:
 class RealBackend:
     """Pilote Open vSwitch et libvirt par les commandes autorisées uniquement (aucune coque)."""
 
-    def __init__(self, ovs: OvsDriver, libvirt: LibvirtDriver, images_dir: str,
-                 ovs_available: bool, virsh_available: bool, default_controller: str) -> None:
+    def __init__(
+        self,
+        ovs: OvsDriver,
+        libvirt: LibvirtDriver,
+        images_dir: str,
+        ovs_available: bool,
+        virsh_available: bool,
+        default_controller: str,
+    ) -> None:
         self.ovs, self.libvirt, self.images_dir = ovs, libvirt, images_dir
         self.ovs_available, self.virsh_available = ovs_available, virsh_available
         self.default_controller = default_controller
 
     def health(self) -> dict[str, object]:
         ok = self.ovs_available and self.virsh_available
-        return {"status": "ok" if ok else "degraded", "version": "0.2.0", "mode": "real",
-                "libvirt": self.virsh_available, "ovs": self.ovs_available}
+        return {
+            "status": "ok" if ok else "degraded",
+            "version": "0.2.0",
+            "mode": "real",
+            "libvirt": self.virsh_available,
+            "ovs": self.ovs_available,
+        }
 
     def inspect(self) -> dict[str, object]:
-        return {"bridges": self.ovs.inspect_bridges(), "vms": self.libvirt.inspect_vms(), "collected_at": now()}
+        return {
+            "bridges": self.ovs.inspect_bridges(),
+            "vms": self.libvirt.inspect_vms() if self.virsh_available else [],
+            "collected_at": now(),
+        }
 
     def put_bridge(self, name: str, spec: dict[str, object]) -> None:
         self.ovs.put_bridge(
-            name, str(spec.get("controller_target") or self.default_controller),
+            name,
+            str(spec.get("controller_target") or self.default_controller),
             dpid=str(spec["dpid"]) if spec.get("dpid") else None,
-            fail_mode=str(spec["fail_mode"]), protocols=str(spec["protocols"]),
+            fail_mode=str(spec["fail_mode"]),
+            protocols=str(spec["protocols"]),
         )
 
     def delete_bridge(self, name: str) -> None:
@@ -192,10 +239,16 @@ class RealBackend:
         image = str(spec["image"])
         base = f"{self.images_dir}/{image if image.endswith('.qcow2') else image + '.qcow2'}"
         disk = self.libvirt.disk_path(name)
-        self.libvirt.create_disk(base, disk, int(spec["disque_go"]))  # type: ignore[call-overload]
+        self.libvirt.create_disk(base, disk, int(str(spec["disque_go"])))
         xml = build_domain_xml(
-            name, int(spec["vcpu"]), int(spec["memoire_mo"]), disk,  # type: ignore[call-overload]
-            bridge, str(spec["mac"]).lower(), str(spec["port_name"]), uuid=str(spec["id"]),
+            name,
+            int(str(spec["vcpu"])),
+            int(str(spec["memoire_mo"])),
+            disk,
+            bridge,
+            str(spec["mac"]).lower(),
+            str(spec["port_name"]),
+            uuid=str(spec["id"]),
         )
         self.libvirt.define_vm(xml)
 

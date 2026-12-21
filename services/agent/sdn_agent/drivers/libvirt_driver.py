@@ -20,7 +20,13 @@ def interface_xml(bridge: str, mac: str, port: str) -> ET.Element:
 
 
 def build_domain_xml(
-    name: str, vcpu: int, memory_mo: int, disk_path: str, bridge: str, mac: str, port: str,
+    name: str,
+    vcpu: int,
+    memory_mo: int,
+    disk_path: str,
+    bridge: str,
+    mac: str,
+    port: str,
     uuid: str | None = None,
 ) -> str:
     validate_name(name)
@@ -65,7 +71,9 @@ class LibvirtDriver:
     def create_disk(self, base: str, target: str, size_gb: int) -> None:
         if Path(target).exists():
             return  # idempotent : le disque d'une machine existante n'est jamais écrasé
-        self._run(["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", base, target, f"{size_gb}G"])
+        self._run(
+            ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", base, target, f"{size_gb}G"]
+        )
 
     def _with_xml(self, build: Callable[[str], list[str]], xml: str) -> None:
         with NamedTemporaryFile(mode="w", suffix=".xml", encoding="utf-8", delete=False) as handle:
@@ -90,17 +98,23 @@ class LibvirtDriver:
     def delete_vm(self, name: str) -> None:
         validate_name(name)
         self.runner.run(["virsh", "destroy", name])
-        self._run(["virsh", "undefine", name, "--nvram"], tolerate=("failed to get domain", "not found"))
+        self._run(
+            ["virsh", "undefine", name, "--nvram"], tolerate=("failed to get domain", "not found")
+        )
         Path(self.disk_path(name)).unlink(missing_ok=True)
 
     def detach_interface(self, name: str) -> None:
         validate_name(name)
         for mac, _bridge, _port in self._interfaces(name):
-            self._run(["virsh", "detach-interface", name, "bridge", "--mac", mac, "--config"],
-                      tolerate=("no interface",))
+            self._run(
+                ["virsh", "detach-interface", name, "bridge", "--mac", mac, "--config"],
+                tolerate=("no interface",),
+            )
             if self.state(name) == "running":
-                self._run(["virsh", "detach-interface", name, "bridge", "--mac", mac, "--live"],
-                          tolerate=("no interface",))
+                self._run(
+                    ["virsh", "detach-interface", name, "bridge", "--mac", mac, "--live"],
+                    tolerate=("no interface",),
+                )
 
     def attach_interface(self, name: str, bridge: str, mac: str, port: str) -> None:
         validate_name(name)
@@ -127,25 +141,34 @@ class LibvirtDriver:
         return [mac for mac, _bridge, _port in self._interfaces(name)]
 
     def inspect_vms(self) -> list[dict[str, object]]:
-        names = [n.strip() for n in self._run(["virsh", "list", "--all", "--name"]).splitlines() if n.strip()]
+        names = [
+            n.strip()
+            for n in self._run(["virsh", "list", "--all", "--name"]).splitlines()
+            if n.strip()
+        ]
         vms: list[dict[str, object]] = []
         for name in names:
             validate_name(name)
             info = {
                 key.strip(): value.strip()
-                for key, _, value in (line.partition(":") for line in self._run(["virsh", "dominfo", name]).splitlines())
+                for key, _, value in (
+                    line.partition(":")
+                    for line in self._run(["virsh", "dominfo", name]).splitlines()
+                )
                 if value
             }
             iface = self._interfaces(name)
             mac, bridge, port = iface[0] if iface else ("", None, None)
-            vms.append({
-                "id": info.get("UUID", ""),
-                "name": name,
-                "state": self.state(name),
-                "mac": mac,
-                "bridge": bridge,
-                "port": port if port != "-" else None,
-                "vcpu": int(info.get("CPU(s)", "1")),
-                "memoire_mo": int(info.get("Max memory", "524288 KiB").split()[0]) // 1024,
-            })
+            vms.append(
+                {
+                    "id": info.get("UUID", ""),
+                    "name": name,
+                    "state": self.state(name),
+                    "mac": mac,
+                    "bridge": bridge,
+                    "port": port if port != "-" else None,
+                    "vcpu": int(info.get("CPU(s)", "1")),
+                    "memoire_mo": int(info.get("Max memory", "524288 KiB").split()[0]) // 1024,
+                }
+            )
         return vms

@@ -1,4 +1,5 @@
 """Système simulé au niveau des commandes : modélise ovs-vsctl et virsh (sous-ensemble utilisé)."""
+
 import json
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -52,15 +53,30 @@ class FakeSystem:
             for bridge_ports in self.ports.values():
                 for name, port in bridge_ports.items():
                     options = ["map", [["peer", port["peer"]]]] if "peer" in port else ["map", []]
-                    rows.append([name, port["ofport"], port["type"], options, port.get("mac", ["set", []]), "up"])
+                    rows.append(
+                        [
+                            name,
+                            port["ofport"],
+                            port["type"],
+                            options,
+                            port.get("mac", ["set", []]),
+                            "up",
+                        ]
+                    )
             return ovs_json(["name", "ofport", "type", "options", "mac_in_use", "link_state"], rows)
         if "find" in args and "Bridge" in args:
             name = args[-1].removeprefix("name=")
             bridge = self.bridges[name]
             return ovs_json(
                 ["datapath_id", "fail_mode", "protocols", "controller"],
-                [[bridge.get("dpid", "0000000000000099"), bridge.get("fail_mode", "secure"),
-                  ["set", [bridge.get("protocols", "OpenFlow13")]], ["set", []]]],
+                [
+                    [
+                        bridge.get("dpid", "0000000000000099"),
+                        bridge.get("fail_mode", "secure"),
+                        ["set", [bridge.get("protocols", "OpenFlow13")]],
+                        ["set", []],
+                    ]
+                ],
             )
         # Commandes d'écriture composées : segments séparés par "--".
         segments: list[list[str]] = [[]]
@@ -112,7 +128,9 @@ class FakeSystem:
             iface = root.find("devices/interface")
             assert iface is not None
             self.domains[name] = {
-                "uuid": root.findtext("uuid"), "state": "shut off", "vcpu": root.findtext("vcpu"),
+                "uuid": root.findtext("uuid"),
+                "state": "shut off",
+                "vcpu": root.findtext("vcpu"),
                 "mem": int(root.findtext("memory") or 0) * 1024,
                 "iface": self.iface(iface),
             }

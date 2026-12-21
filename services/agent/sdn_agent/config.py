@@ -12,6 +12,7 @@ class Settings:
     tls_key: str
     tls_ca: str
     host: str
+    ovs_datapath_type: str
     port: int
 
 
@@ -26,5 +27,6 @@ def load_settings() -> Settings:
         tls_key=os.getenv("AGENT_TLS_KEY", ""),
         tls_ca=os.getenv("AGENT_TLS_CA", ""),
         host=os.getenv("AGENT_HOST", "127.0.0.1"),
+        ovs_datapath_type=os.getenv("OVS_DATAPATH_TYPE", ""),
         port=int(os.getenv("AGENT_PORT", "8443")),
     )

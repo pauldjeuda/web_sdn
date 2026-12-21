@@ -14,7 +14,9 @@ def parse_ovs_json(text: str) -> list[dict[str, Any]]:
     headings: list[str] = document["headings"]
     rows: list[dict[str, Any]] = []
     for data in document["data"]:
-        rows.append({heading: ovs_value(value) for heading, value in zip(headings, data, strict=True)})
+        rows.append(
+            {heading: ovs_value(value) for heading, value in zip(headings, data, strict=True)}
+        )
     return rows
 
 
@@ -32,8 +34,10 @@ def ovs_value(value: Any) -> Any:
 
 
 class OvsDriver:
-    def __init__(self, runner: Runner):
+    def __init__(self, runner: Runner, datapath_type: str | None = None):
         self.runner = runner
+        # « netdev » = datapath en espace utilisateur (laboratoire sans module noyau) ; vide = noyau.
+        self.datapath_type = datapath_type or None
 
     def _run(self, argv: list[str]) -> str:
         result = self.runner.run(argv)
@@ -61,11 +65,21 @@ class OvsDriver:
             raise ValueError("INVALID_DPID")
         # Une seule transaction : le pont n'est jamais visible à moitié configuré.
         argv = [
-            "ovs-vsctl", "--may-exist", "add-br", name, "--",
-            "set", "bridge", name, f"protocols={protocols}", f"fail_mode={fail_mode}",
+            "ovs-vsctl",
+            "--may-exist",
+            "add-br",
+            name,
+            "--",
+            "set",
+            "bridge",
+            name,
+            f"protocols={protocols}",
+            f"fail_mode={fail_mode}",
         ]
         if dpid:
             argv.append(f"other-config:datapath-id={dpid}")
+        if self.datapath_type:
+            argv.append(f"datapath_type={self.datapath_type}")
         argv += ["--", "set-controller", name, controller_target]
         self._run(argv)
 
@@ -78,37 +92,80 @@ class OvsDriver:
             validate_name(item, maximum=15)
         for item in (port_a, port_b):
             validate_name(item, maximum=15)
-        self._run([
-            "ovs-vsctl",
-            "--may-exist", "add-port", bridge_a, port_a, "--", "set", "interface", port_a,
-            "type=patch", f"options:peer={port_b}", "--",
-            "--may-exist", "add-port", bridge_b, port_b, "--", "set", "interface", port_b,
-            "type=patch", f"options:peer={port_a}",
-        ])
+        self._run(
+            [
+                "ovs-vsctl",
+                "--may-exist",
+                "add-port",
+                bridge_a,
+                port_a,
+                "--",
+                "set",
+                "interface",
+                port_a,
+                "type=patch",
+                f"options:peer={port_b}",
+                "--",
+                "--may-exist",
+                "add-port",
+                bridge_b,
+                port_b,
+                "--",
+                "set",
+                "interface",
+                port_b,
+                "type=patch",
+                f"options:peer={port_a}",
+            ]
+        )
 
     def delete_patch(self, bridge_a: str, port_a: str, bridge_b: str, port_b: str) -> None:
         for item in (bridge_a, bridge_b, port_a, port_b):
             validate_name(item, maximum=15)
-        self._run([
-            "ovs-vsctl", "--if-exists", "del-port", bridge_a, port_a,
-            "--", "--if-exists", "del-port", bridge_b, port_b,
-        ])
+        self._run(
+            [
+                "ovs-vsctl",
+                "--if-exists",
+                "del-port",
+                bridge_a,
+                port_a,
+                "--",
+                "--if-exists",
+                "del-port",
+                bridge_b,
+                port_b,
+            ]
+        )
 
     def inspect_bridges(self) -> list[dict[str, object]]:
         names = [line for line in self._run(["ovs-vsctl", "list-br"]).splitlines() if line]
-        interfaces = parse_ovs_json(self._run([
-            "ovs-vsctl", "--format=json", "--columns=name,ofport,type,options,mac_in_use,link_state",
-            "list", "Interface",
-        ]))
+        interfaces = parse_ovs_json(
+            self._run(
+                [
+                    "ovs-vsctl",
+                    "--format=json",
+                    "--columns=name,ofport,type,options,mac_in_use,link_state",
+                    "list",
+                    "Interface",
+                ]
+            )
+        )
         by_name = {item["name"]: item for item in interfaces}
         bridges: list[dict[str, object]] = []
         for name in names:
             validate_name(name, maximum=15)
-            row = parse_ovs_json(self._run([
-                "ovs-vsctl", "--format=json",
-                "--columns=datapath_id,fail_mode,protocols,controller",
-                "find", "Bridge", f"name={name}",
-            ]))[0]
+            row = parse_ovs_json(
+                self._run(
+                    [
+                        "ovs-vsctl",
+                        "--format=json",
+                        "--columns=datapath_id,fail_mode,protocols,controller",
+                        "find",
+                        "Bridge",
+                        f"name={name}",
+                    ]
+                )
+            )[0]
             controllers = self._run(["ovs-vsctl", "get-controller", name]).splitlines()
             ports: list[dict[str, object]] = []
             for port in self._run(["ovs-vsctl", "list-ports", name]).splitlines():
@@ -126,13 +183,17 @@ class OvsDriver:
                 if "peer" in options:
                     entry["peer"] = options["peer"]
                 ports.append(entry)
-            protocols = row["protocols"] if isinstance(row["protocols"], list) else [row["protocols"]]
-            bridges.append({
-                "name": name,
-                "dpid": str(row["datapath_id"] or "").lower(),
-                "controller": controllers[0] if controllers else None,
-                "fail_mode": row["fail_mode"] or "standalone",
-                "protocols": [item for item in protocols if item],
-                "ports": ports,
-            })
+            protocols = (
+                row["protocols"] if isinstance(row["protocols"], list) else [row["protocols"]]
+            )
+            bridges.append(
+                {
+                    "name": name,
+                    "dpid": str(row["datapath_id"] or "").lower(),
+                    "controller": controllers[0] if controllers else None,
+                    "fail_mode": row["fail_mode"] or "standalone",
+                    "protocols": [item for item in protocols if item],
+                    "ports": ports,
+                }
+            )
         return bridges
