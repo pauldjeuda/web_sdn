@@ -93,7 +93,6 @@ class Controller:
     def connect(self, datapath: Any) -> None:
         with self._lock:
             self.switches[datapath.id] = SwitchRecord(datapath.id, datapath, utcnow())
-        self.install_baseline(datapath)
 
     def disconnect(self, datapath: Any) -> None:
         with self._lock:
@@ -188,6 +187,26 @@ class Controller:
             "openflow": "1.3",
         }
 
+    def _ports_of(self, datapath: Any) -> list[dict[str, Any]]:
+        ports: list[dict[str, Any]] = []
+        parser = datapath.ofproto_parser
+        for reply in self.multipart(datapath, parser.OFPPortDescStatsRequest(datapath, 0)):
+            for port in reply.body:
+                if port.port_no >= LOCAL_PORT_MIN:
+                    continue
+                down = bool(port.state & datapath.ofproto.OFPPS_LINK_DOWN)
+                down = down or bool(port.config & datapath.ofproto.OFPPC_PORT_DOWN)
+                name = port.name.decode() if isinstance(port.name, bytes) else str(port.name)
+                ports.append(
+                    {
+                        "port_no": port.port_no,
+                        "name": name.rstrip("\x00"),
+                        "mac": port.hw_addr,
+                        "state": "down" if down else "up",
+                    }
+                )
+        return ports
+
     def list_switches(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         with self._lock:
@@ -195,27 +214,10 @@ class Controller:
         for record in records:
             ports: list[dict[str, Any]] = []
             if record.connected and record.datapath is not None:
-                parser = record.datapath.ofproto_parser
-                replies = self.multipart(
-                    record.datapath, parser.OFPPortDescStatsRequest(record.datapath, 0)
-                )
-                for reply in replies:
-                    for port in reply.body:
-                        if port.port_no >= LOCAL_PORT_MIN:
-                            continue
-                        down = bool(port.state & record.datapath.ofproto.OFPPS_LINK_DOWN)
-                        down = down or bool(port.config & record.datapath.ofproto.OFPPC_PORT_DOWN)
-                        name = (
-                            port.name.decode() if isinstance(port.name, bytes) else str(port.name)
-                        )
-                        ports.append(
-                            {
-                                "port_no": port.port_no,
-                                "name": name.rstrip("\x00"),
-                                "mac": port.hw_addr,
-                                "state": "down" if down else "up",
-                            }
-                        )
+                try:
+                    ports = self._ports_of(record.datapath)
+                except OpenFlowFailure:
+                    ports = []  # switch en cours de déconnexion : ports indisponibles, inventaire conservé
             result.append(
                 {
                     "dpid": translate.format_dpid(record.dpid),

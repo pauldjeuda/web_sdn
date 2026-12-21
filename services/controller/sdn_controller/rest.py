@@ -107,6 +107,8 @@ def make_handler(core: Controller, token: str) -> type[BaseHTTPRequestHandler]:
                 self._send(422, {"code": str(error) or "INVALID_FLOW"})
             except OpenFlowFailure as error:
                 self._send(502, {"code": str(error)})
+            except (BrokenPipeError, ConnectionError, ssl.SSLError):
+                LOG.info("client déconnecté avant la fin de la réponse")
             except Exception:  # noqa: BLE001 - jamais de trace vers le client
                 LOG.exception("erreur interne")
                 self._send(500, {"code": "INTERNAL_ERROR"})

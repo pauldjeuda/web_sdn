@@ -103,3 +103,21 @@ def test_aller_retour_message_serialisable():
     message.serialize()
     assert message.priority == 100 and message.cookie == 0x53444E0000000009
     assert translate.fingerprint(datapath, spec) == translate.fingerprint(datapath, dict(spec))
+
+
+def test_empreinte_insensible_a_l_ordre_des_champs_de_correspondance():
+    """Un vrai commutateur renvoie les champs dans son ordre : l'empreinte observée doit rester égale à la voulue."""
+    from types import SimpleNamespace
+
+    datapath = FakeDatapath(1)
+    spec = {
+        "priority": 300,
+        "table_id": 0,
+        "match": {"ipv4_src": "10.77.0.1", "tcp_dst": 4101},
+        "actions": [{"type": "drop"}],
+    }
+    wanted = translate.fingerprint(datapath, spec)
+    parser = datapath.ofproto_parser
+    reordered = parser.OFPMatch(tcp_dst=4101, ip_proto=6, eth_type=0x0800, ipv4_src="10.77.0.1")
+    stat = SimpleNamespace(priority=300, table_id=0, match=reordered, instructions=[])
+    assert translate.observed_fingerprint(stat) == wanted

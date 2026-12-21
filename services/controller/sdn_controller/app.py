@@ -94,9 +94,20 @@ class SdnControllerApp(app_manager.OSKenApp):
         if event.state == MAIN_DISPATCHER:
             LOG.info("switch connecté : %s", format_dpid(datapath.id))
             self.core.connect(datapath)
+            # Les échanges avec le switch attendent des réponses traitées par CETTE boucle d'événements :
+            # les lancer ici provoquerait un interblocage. On les confie à un fil dédié.
+            threading.Thread(
+                target=self._initialise, args=(datapath,), name="sdn-init", daemon=True
+            ).start()
         else:
             LOG.info("switch déconnecté : %s", format_dpid(datapath.id))
             self.core.disconnect(datapath)
+
+    def _initialise(self, datapath: Any) -> None:
+        try:
+            self.core.install_baseline(datapath)
+        except Exception:  # noqa: BLE001
+            LOG.exception("flux de base non installé sur %s", format_dpid(datapath.id))
 
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
     def _features(self, event: Any) -> None:

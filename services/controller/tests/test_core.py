@@ -19,6 +19,7 @@ def setup():
     core = Controller(timeout=0.5)
     datapath = FakeDatapath(1, core)
     core.connect(datapath)
+    core.install_baseline(datapath)
     return core, datapath
 
 
@@ -130,6 +131,7 @@ def test_meter_existant_apres_redemarrage_bascule_en_modification(setup):
     fresh = Controller(timeout=0.5)  # mémoire vide, le switch garde le meter
     datapath.controller = fresh
     fresh.connect(datapath)
+    fresh.install_baseline(datapath)
     fresh.put_meter(1, 5, 3000, 100)
     assert datapath.meters[5].bands[0].rate == 3000
 

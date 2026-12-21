@@ -192,7 +192,7 @@ def stack(tmp_path):
         [sys.executable, "-m", "sdn_controller"],
         env=environment,
         cwd=Path(__file__).resolve().parents[1],
-        stdout=subprocess.PIPE,
+        stdout=(tmp_path / "controleur.log").open("w"),
         stderr=subprocess.STDOUT,
     )
     for _ in range(100):
@@ -225,6 +225,9 @@ def stack(tmp_path):
     switch.stop = True
     process.terminate()
     process.wait(10)
+    assert "Traceback" not in (tmp_path / "controleur.log").read_text(), (
+        "le contrôleur a journalisé une exception"
+    )
 
 
 def test_flux_de_bout_en_bout_via_le_vrai_gestionnaire_os_ken(stack):

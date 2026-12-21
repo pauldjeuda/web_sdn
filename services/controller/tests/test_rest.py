@@ -44,6 +44,7 @@ def api():
     )
     datapath = FakeDatapath(1, core)
     core.connect(datapath)
+    core.install_baseline(datapath)
     server = start(core)
     port = server.server_address[1]
 

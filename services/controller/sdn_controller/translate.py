@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import ipaddress
 import re
 from typing import Any
@@ -202,15 +204,19 @@ def observed_fingerprint(stat: Any) -> tuple[Any, ...]:
 
 
 def _canonical(value: Any) -> str:
-    import json
-
     def strip(item: Any) -> Any:
         if isinstance(item, dict):
-            return {
+            cleaned = {
                 key: strip(val)
                 for key, val in sorted(item.items())
                 if key not in {"len", "length", "pad", "pad0", "pad1", "pad2"}
             }
+            # Un commutateur réel renvoie les champs de correspondance dans SON ordre : l'ordre n'a pas de sens.
+            if isinstance(cleaned.get("oxm_fields"), list):
+                cleaned["oxm_fields"] = sorted(
+                    cleaned["oxm_fields"], key=lambda field: json.dumps(field, sort_keys=True)
+                )
+            return cleaned
         if isinstance(item, list):
             return [strip(val) for val in item]
         return item
