@@ -66,3 +66,7 @@ Voir [`phases/07.md`](phases/07.md). Topologie poussée en direct, débits par p
 ## 21 décembre 2026 — Phase 8 (comptes et journal CU9)
 
 Voir [`phases/08.md`](phases/08.md). Suppression de compte, dernier administrateur protégé, mot de passe initial à usage unique, réinitialisation, journal filtrable, export CSV/JSON signé, tests de falsification, connexions réussies exclues de la limitation. 127 tests d'intégration, 63 unitaires, 7 e2e verts.
+
+## 21 décembre 2026 — Phase 9 (réconciliation complète CU8)
+
+Voir [`phases/09.md`](phases/09.md). Réparation des switchs, liens, machines et flux, éléments non gérés jamais modifiés, correction ciblée, réapplication d’une règle, historique, nouvelles pannes du simulateur. 136 tests d’intégration, 63 unitaires, 8 e2e verts.

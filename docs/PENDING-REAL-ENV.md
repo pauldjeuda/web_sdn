@@ -22,5 +22,6 @@ Les vérifications ci-dessous restent à réaliser sur un hôte Linux de test di
 - [ ] Multi-hôtes : vérifier les tunnels VXLAN/GRE avec `ip -d link show type vxlan` et `ip -d link show type gre` après implémentation du pilote.
 - [ ] Virtualisation imbriquée : lancer `bash scripts/real/check-host.sh` dans l’hyperviseur cible.
 - [ ] Contrats en mode réel : lancer `CONTRACT_TARGET=real npm run contract --workspace=@sdn/simulator` après déploiement Ryu et agent.
+- [ ] Réconciliation (phase 9) : sur OVS/libvirt réels, supprimer un pont (`ovs-vsctl del-br`), un lien et une VM (`virsh undefine`), lancer « Corriger tous les écarts » et vérifier la recréation ; vérifier qu’un pont ou une VM non gérés ne sont jamais modifiés.
 
 Les pilotes et routes réels ne couvrent encore qu’une partie des contrats. Ne pas basculer `INFRA_MODE=real` avant l’achèvement et la réussite de ces validations.
