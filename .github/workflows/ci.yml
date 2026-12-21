@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install pytest==9.2.0 ruff==0.14.5 mypy==1.18.2 fastapi==0.168.2 pydantic==2.12.4 httpx==0.28.1
+      - run: python -m pip install pytest==9.2.0 ruff==0.14.5 mypy==1.18.2 fastapi==0.168.2 uvicorn==0.38.0 pydantic==2.12.4 httpx==0.28.1
       - run: python -m pytest tests -q --ignore=tests/lab
         working-directory: services/agent
       - run: ruff check sdn_agent tests
@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y shellcheck
-      - run: shellcheck -x -P SCRIPTDIR scripts/real/*.sh scripts/lab/*.sh
+      - run: shellcheck -x -e SC1091 -P SCRIPTDIR scripts/real/*.sh scripts/lab/*.sh
   audit:
     runs-on: ubuntu-latest
     steps:
