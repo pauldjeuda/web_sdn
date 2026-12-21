@@ -16,12 +16,11 @@ class FakeRunner:
 def test_bridge_commands_are_argv_and_secure():
     runner = FakeRunner()
     OvsDriver(runner).put_bridge("br-int", "tcp:10.0.0.2:6653")
-    assert runner.calls == [
-        ["ovs-vsctl", "--may-exist", "add-br", "br-int"],
-        ["ovs-vsctl", "set", "bridge", "br-int", "protocols=OpenFlow13"],
-        ["ovs-vsctl", "set-fail-mode", "br-int", "secure"],
-        ["ovs-vsctl", "set-controller", "br-int", "tcp:10.0.0.2:6653"],
-    ]
+    assert runner.calls == [[
+        "ovs-vsctl", "--may-exist", "add-br", "br-int", "--",
+        "set", "bridge", "br-int", "protocols=OpenFlow13", "fail_mode=secure", "--",
+        "set-controller", "br-int", "tcp:10.0.0.2:6653",
+    ]]
 
 
 def test_domain_xml_uses_elementtree_fields():
@@ -61,3 +60,21 @@ def test_vm_resources_reject_boolean_and_fractional_values():
             assert str(error) == "INVALID_RESOURCES"
         else:
             raise AssertionError("resource values must be JSON integers")
+
+
+def test_commande_hors_liste_blanche_refusee():
+    import pytest
+    from sdn_agent.drivers.runner import ProcessRunner
+
+    for argv in (["sh", "-c", "id"], ["curl", "http://exemple.invalide"], []):
+        with pytest.raises(ValueError, match="COMMAND_NOT_ALLOWED"):
+            ProcessRunner().run(argv)
+
+
+def test_decodage_json_ovsdb():
+    from sdn_agent.drivers.ovs_driver import parse_ovs_json
+
+    rows = parse_ovs_json(
+        '{"headings":["name","options","mac"],"data":[["p1",["map",[["peer","p2"]]],["set",[]]]]}'
+    )
+    assert rows == [{"name": "p1", "options": {"peer": "p2"}, "mac": []}]

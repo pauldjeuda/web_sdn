@@ -109,7 +109,7 @@ export async function applyTopology(item: TopologyOperation): Promise<void> {
       if (p.action === 'rattacher') {
         const target = await switchById(String(p.switch_id));
         await sequelize.query('UPDATE machines SET switch_id=:sw, statut_sync=\'a_appliquer\', modifie_le=NOW(3) WHERE id=:id', { replacements: { sw: target.id, id: machine.id } });
-        await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}/attachment`, { method: 'PUT', body: JSON.stringify({ bridge: target.nom, port_name: machine.port_ovs ?? `v-${machine.nom}` }) });
+        await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}/attachment`, { method: 'PUT', body: JSON.stringify({ bridge: target.nom, port_name: machine.port_ovs ?? `v-${machine.nom}`, mac: machine.adresse_mac }) });
       } else {
         await sequelize.query('UPDATE machines SET vcpu=:vcpu, memoire_mo=:mem, disque_go=:disk, statut_sync=\'a_appliquer\', modifie_le=NOW(3) WHERE id=:id', { replacements: { vcpu: Number(p.vcpu ?? machine.vcpu), mem: Number(p.memoire_mo ?? machine.memoire_mo), disk: Number(p.disque_go ?? machine.disque_go), id: machine.id } });
         await putMachine(await machineById(machine.id));
@@ -196,7 +196,7 @@ export async function compensateTopology(item: TopologyOperation): Promise<boole
       if (p.action === 'rattacher') {
         const previous = typeof before.switch_id === 'string' ? await switchById(before.switch_id) : null;
         await sequelize.query('UPDATE machines SET switch_id=:sw, modifie_le=NOW(3) WHERE id=:id', { replacements: { sw: previous?.id ?? null, id: machine.id } });
-        if (previous) await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}/attachment`, { method: 'PUT', body: JSON.stringify({ bridge: previous.nom, port_name: machine.port_ovs ?? `v-${machine.nom}` }) });
+        if (previous) await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}/attachment`, { method: 'PUT', body: JSON.stringify({ bridge: previous.nom, port_name: machine.port_ovs ?? `v-${machine.nom}`, mac: machine.adresse_mac }) });
         else await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}/attachment`, { method: 'DELETE' }).catch(ignore404);
       } else {
         await sequelize.query('UPDATE machines SET vcpu=:vcpu, memoire_mo=:mem, disque_go=:disk, modifie_le=NOW(3) WHERE id=:id', { replacements: { vcpu: Number(before.vcpu ?? machine.vcpu), mem: Number(before.memoire_mo ?? machine.memoire_mo), disk: Number(before.disque_go ?? machine.disque_go), id: machine.id } });

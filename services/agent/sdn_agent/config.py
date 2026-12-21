@@ -4,10 +4,27 @@ import os
 
 @dataclass(frozen=True)
 class Settings:
-    mode: str = os.getenv("AGENT_MODE", "simulated")
-    token: str = os.getenv("ADAPTER_TOKEN", "")
-    controller_target: str = os.getenv("CONTROLLER_TARGET", "tcp:127.0.0.1:6653")
-    images_dir: str = os.getenv("IMAGES_DIR", "/var/lib/sdn/images")
+    mode: str
+    token: str
+    images_dir: str
+    disks_dir: str
+    tls_cert: str
+    tls_key: str
+    tls_ca: str
+    host: str
+    port: int
 
 
-settings = Settings()
+def load_settings() -> Settings:
+    """Lit l'environnement à chaque appel : aucun secret n'est figé à l'import."""
+    return Settings(
+        mode=os.getenv("AGENT_MODE", "simulated"),
+        token=os.getenv("ADAPTER_TOKEN", ""),
+        images_dir=os.getenv("IMAGES_DIR", "/var/lib/sdn/images"),
+        disks_dir=os.getenv("DISKS_DIR", "/var/lib/sdn/disks"),
+        tls_cert=os.getenv("AGENT_TLS_CERT", ""),
+        tls_key=os.getenv("AGENT_TLS_KEY", ""),
+        tls_ca=os.getenv("AGENT_TLS_CA", ""),
+        host=os.getenv("AGENT_HOST", "127.0.0.1"),
+        port=int(os.getenv("AGENT_PORT", "8443")),
+    )
