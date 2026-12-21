@@ -9,8 +9,8 @@ import { QueryTypes, type Transaction } from 'sequelize';
 import { z } from 'zod';
 import { computeImpact, compileIsolation, cookieForRule, detectConflicts, protectsManagement, type NetworkModel, type RuleSpec } from '@sdn/netmodel';
 import { changePasswordSchema, createMachineSchema, createUserSchema, loginSchema, policyRequestSchema, ruleSchema, updateUserSchema, type Role } from '@sdn/shared';
-import { appendAudit, listAudit, verifyAuditChain } from './audit.js';
-import { digest, hit } from './ratelimit.js';
+import { appendAudit } from './audit.js';
+import { digest, hit, refund } from './ratelimit.js';
 import { ACTIVE_STATUSES } from './operation-states.js';
 import { expressRouteKeys, findRoute, isMutation, roleAllows } from './access.js';
 import { config } from './config.js';
@@ -23,6 +23,9 @@ import { uniqueViolation } from './db-errors.js';
 import { registerTopologyRoutes } from './topology-routes.js';
 import { loadNetworkModel } from './network-model.js';
 import { registerRollbackRoutes } from './rollback-routes.js';
+import { removesLastAdmin } from './account-rules.js';
+import { registerAuditRoutes } from './audit-routes.js';
+import { registerAccountRoutes } from './accounts-routes.js';
 import { linkThroughputs, registerMetricsRoutes } from './metrics-routes.js';
 import { registerPolicyRoutes } from './policies-routes.js';
 import { registerFlowRoutes } from './flows-routes.js';
@@ -45,6 +48,8 @@ const dummyPasswordHash = await argon2.hash('compte-inexistant-ne-peut-pas-se-co
 app.disable('x-powered-by');
 app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'", 'ws:', 'wss:'], frameAncestors: ["'none'"] } }, ...(config.NODE_ENV === 'production' ? { hsts: { maxAge: 31_536_000, includeSubDomains: true } } : { hsts: false }), referrerPolicy: { policy: 'no-referrer' } }));
+// La vérification d'un export (jusqu'à 10 000 entrées) reçoit le fichier entier ; seule cette route accepte un corps volumineux.
+app.use('/api/v1/audit/export/verify', express.json({ limit: '12mb', strict: true }));
 app.use(express.json({ limit: '256kb', strict: true }));
 app.use((req, res, next) => {
   const headerId = req.get('x-request-id');
@@ -68,9 +73,12 @@ app.use('/api/v1', async (req, res, next) => {
         const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
         if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
         try {
-          const byIp = await hit(redis, `login:ip:${req.ip ?? 'inconnue'}`, config.RATE_LIMIT_LOGIN_IP_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC);
+          const ipKey = `login:ip:${req.ip ?? 'inconnue'}`;
+          const byIp = await hit(redis, ipKey, config.RATE_LIMIT_LOGIN_IP_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC);
           const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : '';
-          const byAccount = email ? await hit(redis, `login:compte:${digest(email)}`, config.RATE_LIMIT_LOGIN_ACCOUNT_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC) : { allowed: true, retryAfterSec: 0 };
+          const accountKey = email ? `login:compte:${digest(email)}` : '';
+          res.locals.loginLimiterKeys = [ipKey, accountKey].filter(Boolean);
+          const byAccount = email ? await hit(redis, accountKey, config.RATE_LIMIT_LOGIN_ACCOUNT_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC) : { allowed: true, retryAfterSec: 0 };
           if (!byIp.allowed || !byAccount.allowed) {
             res.setHeader('Retry-After', String(Math.max(byIp.retryAfterSec, byAccount.retryAfterSec)));
             await appendAudit({ authorEmail: email || 'inconnu', action: 'auth.rate_limited', targetType: 'utilisateur', targetId: email || 'inconnu', result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' });
@@ -252,6 +260,8 @@ api.post('/auth/login', async (req, res) => {
     return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Adresse ou mot de passe incorrect.');
   }
   user.tentativesEchec = 0; user.verrouilleJusqua = null; user.derniereConnexion = new Date(); await user.save();
+  // Une connexion réussie ne compte pas : seules les tentatives infructueuses épuisent la fenêtre de limitation.
+  for (const key of (res.locals.loginLimiterKeys as string[] | undefined) ?? []) await refund(redis, key);
   await audit('auth.login', 'succes');
   setSession(res, user); return res.json({ user: userDto(user) });
 });
@@ -461,7 +471,7 @@ api.delete('/simulator/faults/:id', async (req, res) => {
 });
 
 api.get('/users', async (_req, res) => {
-  const items = await User.findAll({ attributes: ['id', 'nom', 'email', 'role', 'etat', 'derniereConnexion', 'doitChangerMotDePasse'], order: [['nom', 'ASC']] });
+  const items = await User.findAll({ where: { etat: ['actif', 'desactive'] }, attributes: ['id', 'nom', 'email', 'role', 'etat', 'derniereConnexion', 'doitChangerMotDePasse'], order: [['nom', 'ASC']] });
   res.json({ items: items.map((item) => ({ id: item.id, nom: item.nom, email: item.email, role: item.role, etat: item.etat, derniere_connexion: item.derniereConnexion, doit_changer_mot_de_passe: item.doitChangerMotDePasse })), total: items.length });
 });
 api.post('/users', async (req, res) => {
@@ -479,10 +489,8 @@ api.patch('/users/:id', async (req, res) => {
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La mise à jour du compte est invalide.', { violations: parsed.error.issues });
   const targetId = typeof req.params.id === 'string' ? req.params.id : '';
   const target = await User.findByPk(targetId);
-  if (!target) return problem(res, 404, 'NOT_FOUND', 'Compte introuvable.');
-  if (target.role === 'administrateur' && target.etat === 'actif' && (parsed.data.role !== undefined && parsed.data.role !== 'administrateur' || parsed.data.etat === 'desactive')) {
-    if (await User.count({ where: { role: 'administrateur', etat: 'actif' } }) <= 1) return problem(res, 409, 'LAST_ADMIN', 'La plateforme doit conserver au moins un administrateur actif.');
-  }
+  if (!target || target.etat === 'supprime') return problem(res, 404, 'NOT_FOUND', 'Compte introuvable.');
+  if (removesLastAdmin(target, parsed.data, await User.count({ where: { role: 'administrateur', etat: 'actif' } }))) return problem(res, 409, 'LAST_ADMIN', 'La plateforme doit conserver au moins un administrateur actif.');
   const before = { role: target.role, etat: target.etat };
   if (parsed.data.role !== undefined) target.role = parsed.data.role;
   if (parsed.data.etat !== undefined) { target.etat = parsed.data.etat; target.tokenVersion += 1; }
@@ -500,11 +508,8 @@ api.get('/operations/:id', async (req, res) => {
 registerRollbackRoutes(api, { problem, selectRows, validIdempotency, publishOperation });
 registerMetricsRoutes(api, { problem, selectRows });
 
-api.get('/audit', async (req, res) => {
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));
-  res.json({ items: await listAudit(limit) });
-});
-api.get('/audit/verify', async (_req, res) => res.json(await verifyAuditChain()));
+registerAuditRoutes(api, { problem, privateKey });
+registerAccountRoutes(api, { problem, userDto });
 app.use('/api/v1', api);
 app.use((_req, res) => problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.'));
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {

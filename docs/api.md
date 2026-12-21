@@ -73,7 +73,11 @@
 | `GET` | `/api/v1/users` | administrateur | non | 200 | Liste des comptes. |
 | `POST` | `/api/v1/users` | administrateur | oui | 201 | Crée un compte (mot de passe initial affiché une fois). |
 | `PATCH` | `/api/v1/users/:id` | administrateur | oui | 200 | Modifie le rôle ou l’état d’un compte. |
-| `GET` | `/api/v1/audit` | administrateur | non | 200 | Journal d’audit. |
+| `POST` | `/api/v1/users/:id/reset-password` | administrateur | oui | 200 | Réinitialise le mot de passe d’un compte (nouveau mot de passe initial affiché une fois). |
+| `DELETE` | `/api/v1/users/:id` | administrateur | oui | 204 | Supprime (anonymise) un compte ; le dernier administrateur actif est protégé. |
+| `GET` | `/api/v1/audit` | administrateur | non | 200 | Journal d’audit filtrable (auteur, action, résultat, cible, opération, dates) avec pagination par curseur. |
+| `GET` | `/api/v1/audit/export` | administrateur | non | 200 | Export CSV ou JSON du journal filtré, signé (HMAC-SHA256, en-tête X-Audit-Signature). |
+| `POST` | `/api/v1/audit/export/verify` | administrateur | non | 200 | Vérifie la signature d’un export du journal. |
 | `GET` | `/api/v1/audit/verify` | administrateur | non | 200 | Vérifie la chaîne d’empreintes du journal. |
 | `POST` | `/api/v1/simulator/faults` | administrateur | oui | 201 | Injecte une panne (mode simulé uniquement). |
 | `DELETE` | `/api/v1/simulator/faults/:id` | administrateur | oui | 204 | Retire une panne simulée. |

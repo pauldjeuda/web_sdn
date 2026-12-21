@@ -1,6 +1,9 @@
-import { createHash } from 'node:crypto';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from './db.js';
+import { hashEntry, verifyEntries, type AuditRow } from './audit-chain.js';
+
+export { hashEntry, verifyEntries };
+export type AuditEntry = AuditRow;
 
 type AuditInput = {
   authorId?: string | null;
@@ -15,36 +18,6 @@ type AuditInput = {
   before?: unknown;
   after?: unknown;
 };
-type AuditRow = { id: string | number; horodatage: Date | string; auteur_id: string | null; auteur_email: string; action: string; cible_type: string; cible_id: string; avant: unknown; apres: unknown; resultat: 'succes' | 'echec' | 'refus'; operation_id: string | null; ip: string; user_agent: string; hash_precedent: string; hash: string };
-
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
-}
-
-function hashEntry(row: Omit<AuditRow, 'id' | 'hash'>): string {
-  return createHash('sha256').update(canonical({
-    horodatage: row.horodatage instanceof Date ? row.horodatage.toISOString() : new Date(row.horodatage).toISOString(),
-    auteur_id: row.auteur_id, auteur_email: row.auteur_email, action: row.action,
-    cible_type: row.cible_type, cible_id: row.cible_id, avant: row.avant ?? null, apres: row.apres ?? null,
-    resultat: row.resultat, operation_id: row.operation_id, ip: row.ip, user_agent: row.user_agent,
-    hash_precedent: row.hash_precedent,
-  })).digest('hex');
-}
-
-function matchesStoredHash(row: AuditRow): boolean {
-  if (hashEntry(row) === row.hash) return true;
-  // Older writes passed Date objects through mysql2, which stored DATETIME values at second precision.
-  const timestamp = new Date(row.horodatage);
-  if (timestamp.getUTCMilliseconds() !== 0) return false;
-  for (let millisecond = 1; millisecond < 1000; millisecond += 1) {
-    timestamp.setUTCMilliseconds(millisecond);
-    if (hashEntry({ ...row, horodatage: timestamp }) === row.hash) return true;
-  }
-  return false;
-}
 
 /** Interblocage (1213) ou délai de verrou (1205) : l'écriture du journal est rejouée, jamais perdue. */
 const isRetryable = (error: unknown): boolean => { const errno = (error as { parent?: { errno?: number } } | null)?.parent?.errno; return errno === 1213 || errno === 1205; };
@@ -89,15 +62,42 @@ async function appendAuditOnce(input: AuditInput): Promise<void> {
 }
 
 export async function verifyAuditChain(): Promise<{ valide: boolean; total: number; invalide_a?: number }> {
-  const rows = await sequelize.query<AuditRow>('SELECT * FROM journal_audit ORDER BY id ASC', { type: QueryTypes.SELECT });
-  let previous = '0'.repeat(64);
-  for (const [index, row] of rows.entries()) {
-    if (row.hash_precedent !== previous || !matchesStoredHash(row)) return { valide: false, total: rows.length, invalide_a: index + 1 };
-    previous = row.hash;
-  }
-  return { valide: true, total: rows.length };
+  return verifyEntries(await sequelize.query<AuditRow>('SELECT * FROM journal_audit ORDER BY id ASC', { type: QueryTypes.SELECT }));
 }
 
-export async function listAudit(limit: number): Promise<AuditRow[]> {
-  return sequelize.query<AuditRow>('SELECT * FROM journal_audit ORDER BY id DESC LIMIT :limit', { replacements: { limit }, type: QueryTypes.SELECT });
+export type AuditFilters = { auteur?: string; action?: string; resultat?: 'succes' | 'echec' | 'refus'; cible_type?: string; cible_id?: string; operation_id?: string; depuis?: string; jusqua?: string; avant_id?: number };
+function whereOf(filters: AuditFilters): { clause: string; replacements: Record<string, unknown> } {
+  const parts: string[] = []; const replacements: Record<string, unknown> = {};
+  const like = (value: string): string => `%${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  if (filters.auteur) { parts.push('auteur_email LIKE :auteur'); replacements.auteur = like(filters.auteur); }
+  if (filters.action) { parts.push('action LIKE :action'); replacements.action = `${filters.action.replace(/[\\%_]/g, (c) => `\\${c}`)}%`; }
+  if (filters.resultat) { parts.push('resultat = :resultat'); replacements.resultat = filters.resultat; }
+  if (filters.cible_type) { parts.push('cible_type = :cible_type'); replacements.cible_type = filters.cible_type; }
+  if (filters.cible_id) { parts.push('cible_id = :cible_id'); replacements.cible_id = filters.cible_id; }
+  if (filters.operation_id) { parts.push('operation_id = :operation_id'); replacements.operation_id = filters.operation_id; }
+  if (filters.depuis) { parts.push('horodatage >= :depuis'); replacements.depuis = filters.depuis.slice(0, 23).replace('T', ' ').replace('Z', ''); }
+  if (filters.jusqua) { parts.push('horodatage <= :jusqua'); replacements.jusqua = filters.jusqua.slice(0, 23).replace('T', ' ').replace('Z', ''); }
+  if (filters.avant_id !== undefined) { parts.push('id < :avant_id'); replacements.avant_id = filters.avant_id; }
+  return { clause: parts.length ? `WHERE ${parts.join(' AND ')}` : '', replacements };
+}
+export async function listAudit(limit: number, filters: AuditFilters = {}): Promise<{ items: AuditRow[]; total: number; prochain_id: number | null }> {
+  const { clause, replacements } = whereOf(filters); const { avant_id: _ignored, ...countFilters } = filters; const count = whereOf(countFilters);
+  const items = await sequelize.query<AuditRow>(`SELECT * FROM journal_audit ${clause} ORDER BY id DESC LIMIT :limit`, { replacements: { ...replacements, limit }, type: QueryTypes.SELECT });
+  const [total] = await sequelize.query<{ total: number }>(`SELECT COUNT(*) AS total FROM journal_audit ${count.clause}`, { replacements: count.replacements, type: QueryTypes.SELECT });
+  return { items, total: Number(total?.total ?? 0), prochain_id: items.length === limit ? Number(items.at(-1)?.id) : null };
+}
+/** Entrées filtrées par ordre chronologique, pour export (jamais plus de `max`). */
+export async function exportAudit(filters: AuditFilters, max: number): Promise<AuditRow[]> {
+  const { clause, replacements } = whereOf(filters);
+  const rows = await sequelize.query<AuditRow>(`SELECT * FROM journal_audit ${clause} ORDER BY id DESC LIMIT :max`, { replacements: { ...replacements, max }, type: QueryTypes.SELECT });
+  return rows.reverse();
+}
+/** Vérifie la chaîne sur toute la plage d'identifiants [first, last], même si l'export est filtré (les entrées exportées ne sont alors pas contiguës). */
+export async function verifyRange(firstId: string | number, lastId: string | number): Promise<{ valide: boolean; total: number; invalide_a?: number }> {
+  const rows = await sequelize.query<AuditRow>('SELECT * FROM journal_audit WHERE id BETWEEN :first AND :last ORDER BY id ASC', { replacements: { first: firstId, last: lastId }, type: QueryTypes.SELECT });
+  return verifyEntries(rows, await anchorBefore(firstId));
+}
+export async function anchorBefore(firstId: string | number): Promise<string> {
+  const [row] = await sequelize.query<{ hash: string }>('SELECT hash FROM journal_audit WHERE id < :id ORDER BY id DESC LIMIT 1', { replacements: { id: firstId }, type: QueryTypes.SELECT });
+  return row?.hash ?? '0'.repeat(64);
 }

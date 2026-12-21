@@ -29,7 +29,7 @@ paths:
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /audit:
     get:
-      summary: "Journal d’audit."
+      summary: "Journal d’audit filtrable (auteur, action, résultat, cible, opération, dates) avec pagination par curseur."
       security: [{ session: [] }]
       x-role-minimal: administrateur
       x-idempotent: false
@@ -37,6 +37,27 @@ paths:
         '200': { description: Succès }
         '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /audit/export:
+    get:
+      summary: "Export CSV ou JSON du journal filtré, signé (HMAC-SHA256, en-tête X-Audit-Signature)."
+      security: [{ session: [] }]
+      x-role-minimal: administrateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /audit/export/verify:
+    post:
+      summary: "Vérifie la signature d’un export du journal."
+      security: [{ session: [] }]
+      x-role-minimal: administrateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /audit/verify:
     get:
       summary: "Vérifie la chaîne d’empreintes du journal."
@@ -735,8 +756,37 @@ paths:
         '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /users/{id}:
+    delete:
+      summary: "Supprime (anonymise) un compte ; le dernier administrateur actif est protégé."
+      security: [{ session: [] }]
+      x-role-minimal: administrateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '204': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
     patch:
       summary: "Modifie le rôle ou l’état d’un compte."
+      security: [{ session: [] }]
+      x-role-minimal: administrateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /users/{id}/reset-password:
+    post:
+      summary: "Réinitialise le mot de passe d’un compte (nouveau mot de passe initial affiché une fois)."
       security: [{ session: [] }]
       x-role-minimal: administrateur
       x-idempotent: true

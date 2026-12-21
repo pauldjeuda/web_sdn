@@ -68,6 +68,7 @@ const umzug = new Umzug({
     { name: '003-alertes', up: createAlertsTable },
     { name: '004-unicite-elements-actifs', up: uniqueActiveNamesAndAddresses },
     { name: '005-catalogue-modeles', up: catalogueModeles },
+    { name: '006-comptes-supprimes', up: async () => { await db.query("ALTER TABLE utilisateurs MODIFY etat ENUM('actif','desactive','supprime') NOT NULL DEFAULT 'actif'"); } },
   ],
   context: db,
   storage: new SequelizeStorage({ sequelize: db }),

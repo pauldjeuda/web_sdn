@@ -10,7 +10,7 @@ export const sequelize = new Sequelize(config.DB_NAME, config.DB_APP_USER, confi
 
 export class User extends Model {
   declare id: string; declare nom: string; declare email: string; declare motDePasseHash: string;
-  declare role: 'observateur' | 'operateur' | 'administrateur'; declare etat: 'actif' | 'desactive';
+  declare role: 'observateur' | 'operateur' | 'administrateur'; declare etat: 'actif' | 'desactive' | 'supprime';
   declare tentativesEchec: number; declare verrouilleJusqua: Date | null; declare tokenVersion: number;
   declare doitChangerMotDePasse: boolean; declare derniereConnexion: Date | null;
 }
@@ -20,7 +20,7 @@ User.init({
   email: { type: DataTypes.STRING(190), allowNull: false, unique: true, field: 'email' },
   motDePasseHash: { type: DataTypes.STRING(255), allowNull: false, field: 'mot_de_passe_hash' },
   role: { type: DataTypes.ENUM('observateur', 'operateur', 'administrateur'), allowNull: false, field: 'role' },
-  etat: { type: DataTypes.ENUM('actif', 'desactive'), allowNull: false, defaultValue: 'actif', field: 'etat' },
+  etat: { type: DataTypes.ENUM('actif', 'desactive', 'supprime'), allowNull: false, defaultValue: 'actif', field: 'etat' },
   tentativesEchec: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0, field: 'tentatives_echec' },
   verrouilleJusqua: { type: DataTypes.DATE, allowNull: true, field: 'verrouille_jusqua' },
   tokenVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1, field: 'token_version' },
