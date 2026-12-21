@@ -199,7 +199,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     const report = await requestJson(await page.request.get('/api/v1/reconciliation'));
     expect(report.rapport.total).toBeGreaterThan(0);
     expect(report.rapport.ecarts.some((item) => item.type === 'machine' && item.cible_id === created.id)).toBe(true);
-    await page.getByRole('button', { name: 'Corriger les écarts' }).click();
+    await page.getByRole('button', { name: 'Corriger tous les écarts' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Correction mise en file' })).toBeVisible();
     let reconciliationOperation;
     await expect.poll(async () => {
