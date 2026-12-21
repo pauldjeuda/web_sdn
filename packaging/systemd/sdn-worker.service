@@ -1,0 +1,28 @@
+[Unit]
+Description=Atelier SDN — worker (opérations, réconciliation, supervision)
+After=network-online.target mysql.service mariadb.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sdn-platform
+Group=sdn-platform
+SupplementaryGroups=sdn
+WorkingDirectory=/opt/sdn/platform/apps/api
+EnvironmentFile=/etc/sdn/platform.env
+ExecStart=/bin/sh -c 'ADAPTER_TOKEN="$(cat /etc/sdn/adapter.token)" exec node dist/worker.js'
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

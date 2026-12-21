@@ -1,0 +1,14 @@
+Package: sdn-platform
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: all
+Maintainer: Atelier SDN <noreply@example.invalid>
+Depends: python3.12, python3.12-venv, openssl, curl, openvswitch-switch, libvirt-daemon-system, qemu-system-x86, qemu-utils, nodejs (>= 22), nginx, redis-server, mysql-server (>= 8.0)
+Recommends: iperf3
+Description: Atelier SDN — plateforme web de pilotage de réseaux définis par logiciel
+ Interface web, API, worker, contrôleur OpenFlow (os-ken) et agent
+ d'infrastructure (Open vSwitch + libvirt/KVM) installés sur un même hôte.
+ Après installation : « sudo sdnctl setup » puis https://<hôte>:8443.
+ Le mode réel est NON VALIDÉ EN ENVIRONNEMENT RÉEL : voir
+ /usr/share/doc/sdn-platform/RECETTE-REELLE.md.

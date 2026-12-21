@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+# Les données (/etc/sdn, /var/lib/sdn, base MySQL) ne sont jamais supprimées automatiquement, même avec --purge.
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  rm -f /etc/nginx/conf.d/sdn.conf
+  command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

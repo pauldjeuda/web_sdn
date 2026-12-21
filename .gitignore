@@ -24,3 +24,4 @@ certs/
 # Artefacts de construction Python
 build/
 *.egg-info/
+dist-deb/
