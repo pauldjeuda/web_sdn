@@ -74,3 +74,13 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 | Débits par port et par lien, historique 24 h | `port-rates.ts`, `metrics-routes.ts`, `monitoring.ts` | `port-rates.test.ts`, `supervision.int.test.ts` (`CU2 …`, `CU3 …`) |
 | Topologie en direct (WebSocket) | `monitoring.ts` (`topology.changed`), `App.tsx` | `supervision.int.test.ts` (lien coupé) |
 | Aucune donnée factice | `App.tsx`, `app.ts` (`/topology`) | `supervision.int.test.ts`, `supervision.spec.mjs` |
+
+## CU9 / RG6 — Comptes et journal (phase 8)
+
+| Exigence | Implémentation | Tests |
+|---|---|---|
+| Suppression, réinitialisation, dernier administrateur | `accounts-routes.ts`, `account-rules.ts` | `comptes.int.test.ts`, `account-rules.test.ts` (`CU9 …`) |
+| Mot de passe initial affiché une fois | `app.ts` (`redactSecrets`), `UsersPage.tsx` | `comptes.int.test.ts`, `comptes.spec.mjs` |
+| Journal filtrable, export signé | `audit.ts`, `audit-export.ts`, `audit-routes.ts` | `journal.int.test.ts` (`RG6 …`) |
+| Falsification détectée | `audit-chain.ts`, déclencheurs `journal_audit_no_*` | `audit-integrity.test.ts` (`RG6 …`), `journal.int.test.ts` |
+| Limitation des connexions (échecs seulement) | `ratelimit.ts` (`refund`) | `comptes.int.test.ts` (`RG1 …`) |

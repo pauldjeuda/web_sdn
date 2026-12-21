@@ -62,3 +62,7 @@ Voir [`phases/06.md`](phases/06.md). Annulation de tous les types d'opérations 
 ## 18 décembre 2026 — Phase 7 (supervision CU2/CU3)
 
 Voir [`phases/07.md`](phases/07.md). Topologie poussée en direct, débits par port et par lien, suppression de toutes les données factices de l'interface. 115 tests d'intégration, 53 unitaires, 6 e2e verts.
+
+## 21 décembre 2026 — Phase 8 (comptes et journal CU9)
+
+Voir [`phases/08.md`](phases/08.md). Suppression de compte, dernier administrateur protégé, mot de passe initial à usage unique, réinitialisation, journal filtrable, export CSV/JSON signé, tests de falsification, connexions réussies exclues de la limitation. 127 tests d'intégration, 63 unitaires, 7 e2e verts.
