@@ -12,7 +12,7 @@ mkdir -p "$RUN"/{mysql,redis,logs,nginx}
 
 load_env() { set -a; # shellcheck disable=SC1091
   . "$ROOT/.env"; set +a
-  export DB_HOST=127.0.0.1 REDIS_URL=redis://127.0.0.1:6379 \
+  export DB_HOST=127.0.0.1 DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true REDIS_URL=redis://127.0.0.1:6379 \
     CONTROLLER_URL=http://127.0.0.1:9000/controller INFRA_URL=http://127.0.0.1:9000/infra \
     JWT_PRIVATE_KEY_PATH="$ROOT/keys/jwt.key" JWT_PUBLIC_KEY_PATH="$ROOT/keys/jwt.pub" \
     APP_BASE_URL="https://localhost:8443" COOKIE_SECURE=true \

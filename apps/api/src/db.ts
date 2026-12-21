@@ -4,6 +4,7 @@ import { config } from './config.js';
 
 export const sequelize = new Sequelize(config.DB_NAME, config.DB_APP_USER, config.DB_APP_PASSWORD, {
   host: config.DB_HOST, port: config.DB_PORT, dialect: 'mysql', logging: false, timezone: '+00:00',
+  dialectOptions: { allowPublicKeyRetrieval: config.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true' },
   define: { timestamps: true, createdAt: 'cree_le', updatedAt: 'modifie_le', underscored: true },
   pool: { max: 10, min: 0, acquire: 5000, idle: 10000 },
 });

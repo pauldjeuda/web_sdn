@@ -118,7 +118,7 @@ export async function createUser(role: 'observateur' | 'operateur' | 'administra
   return { client, email, password, id: created.json.user.id };
 }
 export async function sql<T = unknown>(query: string, params: unknown[] = []): Promise<T[]> {
-  const connection = await mysql.createConnection({ host: process.env.SDN_TEST_DB_HOST ?? '127.0.0.1', port: Number(env.DB_PORT ?? 3306), user: env.DB_APP_USER, password: env.DB_APP_PASSWORD, database: env.DB_NAME });
+  const connection = await mysql.createConnection({ host: process.env.SDN_TEST_DB_HOST ?? '127.0.0.1', port: Number(env.DB_PORT ?? 3306), user: env.DB_APP_USER, password: env.DB_APP_PASSWORD, database: env.DB_NAME, allowPublicKeyRetrieval: true });
   try { const [rows] = await connection.query(query, params); return rows as T[]; } finally { await connection.end(); }
 }
 export type WsOutcome = { opened: boolean; status?: number; events: Array<{ event: string; data: unknown }>; close: () => void };

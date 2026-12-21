@@ -6,6 +6,7 @@ import { SequelizeStorage, Umzug } from 'umzug';
 
 const db = new Sequelize(process.env.DB_NAME ?? 'sdn', process.env.DB_MIGRATOR_USER ?? 'sdn_migrator', process.env.DB_MIGRATOR_PASSWORD, {
   host: process.env.DB_HOST ?? 'localhost', port: Number(process.env.DB_PORT ?? 3306), dialect: 'mysql', logging: false, timezone: '+00:00',
+  dialectOptions: { allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true' },
 });
 
 async function grantRuntimePrivileges(): Promise<void> {

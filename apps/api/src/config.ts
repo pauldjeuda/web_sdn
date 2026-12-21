@@ -43,6 +43,8 @@ const schema = z.object({
   AUTO_RESYNC_ON_RECONNECT: z.enum(['true', 'false']).default('true'),
   REDIS_URL: z.url().default('redis://localhost:6379'),
   DB_HOST: z.string().default('localhost'), DB_PORT: z.coerce.number().int().default(3306),
+  // mysql2 ≥ 3.27 refuse caching_sha2_password sans TLS, sauf demande explicite : réservé à une base sur boucle locale ou réseau interne.
+  DB_ALLOW_PUBLIC_KEY_RETRIEVAL: z.enum(['true', 'false']).default('false'),
   DB_NAME: z.string().default('sdn'), DB_APP_USER: z.string().default('sdn_app'),
   DB_APP_PASSWORD: z.string().min(1), ADMIN_EMAIL: z.email(), ADMIN_INITIAL_PASSWORD: z.string().min(12),
   DB_MIGRATOR_USER: z.string().default('sdn_migrator'), DB_MIGRATOR_PASSWORD: z.string().min(1),

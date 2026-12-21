@@ -34,7 +34,7 @@ service_env() { # $1 = fichier d'environnement du service ; le jeton est inject√
 
 api_env() {
   set -a; . "$ROOT/.env"; set +a
-  export NODE_ENV=development INFRA_MODE=real API_PORT=$LAB_API_PORT DB_HOST=127.0.0.1 DB_NAME=sdn_lab REDIS_URL=redis://127.0.0.1:6379/1
+  export NODE_ENV=development INFRA_MODE=real API_PORT=$LAB_API_PORT DB_HOST=127.0.0.1 DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true DB_NAME=sdn_lab REDIS_URL=redis://127.0.0.1:6379/1
   export CONTROLLER_URL="https://localhost:$CONTROLLER_REST" INFRA_URL="https://localhost:$AGENT_PORT"
   export ADAPTER_TOKEN; ADAPTER_TOKEN="$(cat "$LAB/etc/adapter.token")"
   export ADAPTER_CA_PATH="$LAB/etc/mtls/ca.crt" ADAPTER_CERT_PATH="$LAB/client/platform.crt" ADAPTER_KEY_PATH="$LAB/client/platform.key"

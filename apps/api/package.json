@@ -21,7 +21,7 @@
     "helmet": "8.1.0",
     "ioredis": "5.8.2",
     "jsonwebtoken": "9.0.2",
-    "mysql2": "3.24.6",
+    "mysql2": "3.27.0",
     "sequelize": "6.37.8",
     "umzug": "3.8.2",
     "ws": "8.23.3",

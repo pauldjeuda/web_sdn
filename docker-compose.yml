@@ -57,6 +57,7 @@ services:
     command: ["npm", "run", "migrate", "--workspace=@sdn/api"]
     environment:
       DB_HOST: mysql
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-sdn}
       DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-sdn_migrator}
@@ -74,6 +75,7 @@ services:
     command: ["npm", "run", "seed:demo"]
     environment:
       DB_HOST: mysql
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-sdn}
       DB_APP_USER: ${DB_APP_USER:-sdn_app}
@@ -97,6 +99,7 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-https://localhost:8443}
       API_PORT: 3000
       DB_HOST: mysql
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-sdn}
       DB_APP_USER: ${DB_APP_USER:-sdn_app}
