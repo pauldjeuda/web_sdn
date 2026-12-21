@@ -87,6 +87,7 @@ export function FlowsPage({ machines, switches, role }: { machines: Machine[]; s
   }
   const create = (): Promise<void> => run(async () => { await send('POST', '/flows', { ...rule, acknowledgeWarnings: ack }); return undefined; }, 'Brouillon créé : relisez-le puis appliquez-le.');
   const apply = (flow: Flow): Promise<void> => run(() => send('POST', `/flows/${flow.id}/apply`, { acknowledgeWarnings: true }), `La règle « ${flow.nom} » est appliquée.`);
+  const reapply = (flow: Flow): Promise<void> => run(() => send('POST', `/flows/${flow.id}/reapply`, {}), `La règle « ${flow.nom} » est réappliquée et vérifiée.`);
   const remove = (flow: Flow): Promise<void> => run(async () => send<{ operation_id?: string }>('DELETE', `/flows/${flow.id}`), `La règle « ${flow.nom} » est retirée.`);
 
   const blocked = !preview || preview.violations.length > 0 || (preview.requires_acknowledgement && !ack) || (proto === 'tous' && port !== '') || busy;
@@ -129,7 +130,7 @@ export function FlowsPage({ machines, switches, role }: { machines: Machine[]; s
       {grouped.length === 0 && <p className="flows-empty">Aucune règle manuelle pour l’instant.</p>}
       {grouped.map(({ sw, items }) => <div key={sw.id}><h4>{nameOf(sw.id)}</h4><table><thead><tr><th>Priorité</th><th>Règle</th><th>État</th><th>Synchronisation</th>{canEdit && <th>Actions</th>}</tr></thead><tbody>
         {items.map((f) => <tr key={f.id}><td>{f.priorite}</td><td><b>{f.nom}</b><br /><small>{describeRule(f, machines)}</small></td><td><span className={`flows-badge etat-${f.etat}`}>{etatLabel[f.etat]}</span></td><td><span className={`flows-badge sync-${f.statut_sync}`}>{syncLabel[f.statut_sync]}</span></td>
-          {canEdit && <td className="flows-actions">{f.etat === 'brouillon' && <button className="secondary-button" disabled={busy} onClick={() => void apply(f)}>Appliquer</button>}<button className="secondary-button" disabled={busy} onClick={() => void remove(f)}>{f.etat === 'brouillon' ? 'Supprimer' : 'Retirer'}</button></td>}</tr>)}
+          {canEdit && <td className="flows-actions">{f.etat === 'brouillon' && <button className="secondary-button" disabled={busy} onClick={() => void apply(f)}>Appliquer</button>}{f.etat === 'applique' && f.statut_sync === 'ecart' && <button className="secondary-button" disabled={busy} onClick={() => void reapply(f)}>Réappliquer</button>}<button className="secondary-button" disabled={busy} onClick={() => void remove(f)}>{f.etat === 'brouillon' ? 'Supprimer' : 'Retirer'}</button></td>}</tr>)}
       </tbody></table></div>)}
     </section>
   </div>;
