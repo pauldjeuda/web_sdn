@@ -78,3 +78,7 @@ Voir [`phases/10.md`](phases/10.md). Agent et contrôleur os-ken réécrits, mTL
 ## 21 décembre 2026 — Phase 11 (qualité)
 
 Voir [`phases/11.md`](phases/11.md). Alias de routes supprimés, accessibilité WCAG 2.1 AA vérifiée par axe, tests de performance, campagnes rejouables, tests e2e stabilisés, audit des dépendances en CI. 138 tests d’intégration, 69 unitaires, 9 e2e verts.
+
+## 21 décembre 2026 — Phase 12 (livrables finaux)
+
+Voir [`phases/12.md`](phases/12.md). Recette réelle pas à pas, script de démonstration, cibles `make`. Reste à exécuter la recette sur un hôte KVM + Open vSwitch.

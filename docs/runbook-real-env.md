@@ -1,5 +1,7 @@
 # Runbook réel KVM / Open vSwitch / contrôleur os-ken
 
+Procédure détaillée avec cases à cocher : [`RECETTE-REELLE.md`](RECETTE-REELLE.md). Ce runbook en donne la vue d'ensemble.
+
 **NON VALIDÉ EN ENVIRONNEMENT RÉEL pour libvirt/KVM et le datapath noyau.** Ce qui est exécutable en conteneur (OVS en espace utilisateur, contrôleur, agent, API en mode réel, mTLS) est validé par `bash scripts/lab/real-lab.sh test`. Exécuter la recette ci-dessous sur une machine Linux de test (Ubuntu/Debian récent, Python 3.12, accès console, sauvegarde de l'hôte). Toutes les commandes d'installation acceptent `--dry-run` pour afficher ce qu'elles feraient.
 
 ## 1. Préparer l'hôte

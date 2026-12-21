@@ -1,5 +1,7 @@
 # Validations restantes
 
+> Procédure pas à pas pour toutes les cases ci-dessous : [`RECETTE-REELLE.md`](RECETTE-REELLE.md). Cette liste est le registre du non-validé ; la recette est le mode d'emploi.
+
 Phase 10 : l'agent, le contrôleur os-ken et la plateforme en `INFRA_MODE=real` ont été **validés face à un vrai Open vSwitch 3.3.9 en espace utilisateur** (datapath `netdev`) en mTLS (`scripts/lab/real-lab.sh test` : 7 scénarios ; agent 23 tests, contrôleur 33 tests dont tests sur OVS réel). Restent **NON VALIDÉS EN ENVIRONNEMENT RÉEL** : libvirt/KVM (cycle de vie des machines, testé uniquement avec un faux `virsh`), le datapath noyau d'OVS, AppArmor/SELinux sur les disques, les unités systemd sur un vrai hôte, le mTLS entre hôtes distincts.
 
 Les vérifications ci-dessous restent à réaliser sur un hôte Linux de test disposant des droits indiqués :

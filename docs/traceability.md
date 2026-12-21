@@ -103,3 +103,11 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 | Performance (p95 lectures < 500 ms, opérations < 5 s) | — | `perf.int.test.ts` |
 | Pas de pollution entre campagnes | `global-teardown.ts` | campagne d'intégration rejouable sur la même base |
 | Dépendances sans vulnérabilité haute | `npm audit`, `pip-audit` (job CI `audit`) | CI |
+
+## Phase 12 — livrables
+
+| Livrable | Fichier | Vérification |
+|---|---|---|
+| Recette en environnement réel | `docs/RECETTE-REELLE.md` | relue contre les scripts (`real-check`, `real-plan` exécutés) |
+| Démonstration de bout en bout | `scripts/demo.ts` (`make demo`) | exécutée sur la pile simulée : 9 étapes réussies |
+| Cibles d'exploitation | `Makefile` (`real-check`, `real-plan`, `real-contract`, `demo`, `audit`, `lab*`) | `make -n` et exécution de `demo`, `real-check`, `real-plan` |
