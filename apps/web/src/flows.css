@@ -21,3 +21,8 @@
 
 .rollback-plan { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 .rollback-plan small { color: var(--muted, #5b6472); }
+
+.secret-panel { border-color: var(--accent, #d8763e); }
+.secret-value { display: inline-block; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft, #f6e3d6); font: 600 13px 'JetBrains Mono', monospace; user-select: all; word-break: break-all; }
+.audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; margin-bottom: 14px; }
+.audit-filters .flows-actions { grid-column: 1 / -1; }
