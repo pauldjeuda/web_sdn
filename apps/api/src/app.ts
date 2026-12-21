@@ -67,7 +67,6 @@ app.use('/api/v1', async (req, res, next) => {
   try {
     const spec = findRoute(req.method, req.path);
     if (!spec) return problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.');
-    if (spec.alias) { res.setHeader('Deprecation', 'true'); res.setHeader('Link', `</api/v1/topology${req.path}>; rel="successor-version"`); }
     if (spec.access === 'public') {
       if (req.path === '/auth/login') {
         const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
@@ -389,11 +388,11 @@ api.get('/operations', async (_req, res) => {
   res.json({ items: items.map((item) => ({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) })), total: items.length });
 });
 
-api.get(['/topology/machines', '/machines'], async (_req, res) => {
+api.get('/topology/machines', async (_req, res) => {
   const items = await selectRows<DbMachine>('SELECT m.*,s.nom AS switch_nom,s.dpid FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.supprime_le IS NULL ORDER BY m.nom');
   res.json({ items, total: items.length });
 });
-api.post(['/topology/machines', '/machines'], async (req, res) => {
+api.post('/topology/machines', async (req, res) => {
   const parsed = createMachineSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres de la machine sont invalides.', { violations: parsed.error.issues });
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
@@ -439,7 +438,7 @@ api.post(['/topology/machines', '/machines'], async (req, res) => {
   return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, machine_id: id, status: 'en_attente' });
 });
 for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['stop', '/stop', 'arreter_machine']] as const) {
-  api.post([`/topology/machines/:id${path}`, `/machines/:id${path}`], async (req, res) => {
+  api.post(`/topology/machines/:id${path}`, async (req, res) => {
     const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
     const machineId = typeof req.params.id === 'string' ? req.params.id : '';
     const machine = await selectRows<DbMachine>('SELECT * FROM machines WHERE id=:id AND supprime_le IS NULL LIMIT 1', { id: machineId });

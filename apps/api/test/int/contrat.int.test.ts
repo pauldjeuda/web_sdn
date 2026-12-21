@@ -39,14 +39,11 @@ describe('Idempotency-Key uniforme sur les mutations', () => {
   });
 });
 
-describe('alias de routes et contrat du cahier', () => {
-  it('/topology/machines est la route nominale ; /machines reste un alias signalé obsolète', async () => {
-    const nominal = await a.get('/topology/machines'); const alias = await a.get('/machines');
-    expect(nominal.status).toBe(200); expect(alias.status).toBe(200);
-    expect(nominal.headers.get('deprecation')).toBeNull();
-    expect(alias.headers.get('deprecation')).not.toBeNull();
-    expect(alias.headers.get('link')).toContain('/topology/machines');
-    expect(alias.json.total).toBe(nominal.json.total);
+describe('routes du cahier', () => {
+  it('/topology/machines est la seule route des machines ; l’ancien alias /machines n’existe plus', async () => {
+    expect((await a.get('/topology/machines')).status).toBe(200);
+    expect((await a.get('/machines')).status).toBe(404);
+    expect((await a.post('/machines', {})).status).toBe(404);
   });
   it('GET /metrics renvoie des mesures sur une rétention de 24 h', async () => {
     const reply = await a.get('/metrics'); expect(reply.status).toBe(200);

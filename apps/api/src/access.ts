@@ -12,22 +12,20 @@ export type RouteSpec = {
   passwordChangeAllowed?: boolean;
   /** Mutation qui exige `Idempotency-Key` : une même clé ne produit qu'un seul effet (réponse rejouée). */
   idempotent?: boolean;
-  /** Ancien chemin conservé temporairement ; supprimé en phase 11. */
-  alias?: boolean;
   resume: string; succes: number;
 };
 
-type Extra = Partial<Pick<RouteSpec, 'passwordChangeAllowed' | 'idempotent' | 'alias' | 'succes'>>;
+type Extra = Partial<Pick<RouteSpec, 'passwordChangeAllowed' | 'idempotent' | 'succes'>>;
 const r = (method: RouteSpec['method'], path: string, access: Access, resume: string, extra: Extra = {}): RouteSpec => ({
   method, path, access, resume, succes: extra.succes ?? (method === 'POST' ? 201 : 200), ...extra,
 });
 const mutation = (method: RouteSpec['method'], path: string, access: Access, resume: string, extra: Extra = {}): RouteSpec => r(method, path, access, resume, { idempotent: true, ...extra });
 
-const machineRoutes = (prefix: string, alias: boolean): RouteSpec[] => [
-  r('GET', prefix, 'observateur', 'Liste des machines (état voulu et observé).', { alias }),
-  mutation('POST', prefix, 'operateur', 'Créer une machine (opération asynchrone).', { alias, succes: 202 }),
-  mutation('POST', `${prefix}/:id/start`, 'operateur', 'Démarrer une machine (opération asynchrone).', { alias, succes: 202 }),
-  mutation('POST', `${prefix}/:id/stop`, 'operateur', 'Arrêter une machine (opération asynchrone).', { alias, succes: 202 }),
+const machineRoutes = (prefix: string): RouteSpec[] => [
+  r('GET', prefix, 'observateur', 'Liste des machines (état voulu et observé).'),
+  mutation('POST', prefix, 'operateur', 'Créer une machine (opération asynchrone).', { succes: 202 }),
+  mutation('POST', `${prefix}/:id/start`, 'operateur', 'Démarrer une machine (opération asynchrone).', { succes: 202 }),
+  mutation('POST', `${prefix}/:id/stop`, 'operateur', 'Arrêter une machine (opération asynchrone).', { succes: 202 }),
 ];
 
 const topologyRoutes: RouteSpec[] = [
@@ -52,8 +50,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('POST', '/auth/logout', 'observateur', 'Ferme la session et révoque les sessions du compte.', { passwordChangeAllowed: true, succes: 200 }),
   r('POST', '/auth/change-password', 'observateur', 'Change le mot de passe.', { passwordChangeAllowed: true, succes: 200 }),
   r('GET', '/topology', 'observateur', 'Schéma du réseau : état voulu, état observé et écarts.'),
-  ...machineRoutes('/topology/machines', false),
-  ...machineRoutes('/machines', true),
+  ...machineRoutes('/topology/machines'),
   ...topologyRoutes,
   r('GET', '/flows', 'observateur', 'Règles de circulation voulues, avec leur état de synchronisation.'),
   r('GET', '/flows/:id', 'observateur', 'Détail d’une règle de circulation.'),

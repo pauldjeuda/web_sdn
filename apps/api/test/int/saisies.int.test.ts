@@ -10,7 +10,7 @@ describe('saisies malveillantes', () => {
   let op: TestUser;
   beforeAll(async () => { op = await createUser('operateur'); });
   it.each(hostile)('refuse un nom de machine hostile (%#)', async (nom) => {
-    const reply = await op.client.post('/machines', machine(nom));
+    const reply = await op.client.post('/topology/machines', machine(nom));
     expect(reply.status).toBe(422);
     expect(reply.text).not.toContain('<script>');
   });
@@ -20,8 +20,8 @@ describe('saisies malveillantes', () => {
     expect(reply.text).not.toContain('<img');
   });
   it('refuse les champs inconnus (mass assignment) et les types erronés', async () => {
-    expect((await op.client.post('/machines', { ...machine('valide-1'), role: 'administrateur' })).status).toBe(422);
-    expect((await op.client.post('/machines', { ...machine('valide-2'), vcpu: '1; rm -rf /' })).status).toBe(422);
+    expect((await op.client.post('/topology/machines', { ...machine('valide-1'), role: 'administrateur' })).status).toBe(422);
+    expect((await op.client.post('/topology/machines', { ...machine('valide-2'), vcpu: '1; rm -rf /' })).status).toBe(422);
   });
   it('refuse un JSON mal formé (400) et un corps trop gros (413)', async () => {
     expect((await op.client.request('POST', '/flows/preview', { raw: '{"nom":' })).status).toBe(400);

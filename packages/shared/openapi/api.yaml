@@ -239,63 +239,6 @@ paths:
       x-idempotent: false
       responses:
         '200': { description: Succès }
-  /machines:
-    get:
-      summary: "Liste des machines (état voulu et observé)."
-      deprecated: true
-      security: [{ session: [] }]
-      x-role-minimal: observateur
-      x-idempotent: false
-      responses:
-        '200': { description: Succès }
-        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-    post:
-      summary: "Créer une machine (opération asynchrone)."
-      deprecated: true
-      security: [{ session: [] }]
-      x-role-minimal: operateur
-      x-idempotent: true
-      parameters:
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
-      responses:
-        '202': { description: Succès }
-        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-  /machines/{id}/start:
-    post:
-      summary: "Démarrer une machine (opération asynchrone)."
-      deprecated: true
-      security: [{ session: [] }]
-      x-role-minimal: operateur
-      x-idempotent: true
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string } }
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
-      responses:
-        '202': { description: Succès }
-        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-  /machines/{id}/stop:
-    post:
-      summary: "Arrêter une machine (opération asynchrone)."
-      deprecated: true
-      security: [{ session: [] }]
-      x-role-minimal: operateur
-      x-idempotent: true
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string } }
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
-      responses:
-        '202': { description: Succès }
-        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
-        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /metrics:
     get:
       summary: "Résumé et historique du trafic (24 h)."

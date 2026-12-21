@@ -28,10 +28,6 @@
 | `POST` | `/api/v1/topology/machines` | operateur | oui | 202 | Créer une machine (opération asynchrone). |
 | `POST` | `/api/v1/topology/machines/:id/start` | operateur | oui | 202 | Démarrer une machine (opération asynchrone). |
 | `POST` | `/api/v1/topology/machines/:id/stop` | operateur | oui | 202 | Arrêter une machine (opération asynchrone). |
-| `GET` | `/api/v1/machines` | observateur | non | 200 | Liste des machines (état voulu et observé). **(alias obsolète, supprimé en phase 11)** |
-| `POST` | `/api/v1/machines` | operateur | oui | 202 | Créer une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
-| `POST` | `/api/v1/machines/:id/start` | operateur | oui | 202 | Démarrer une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
-| `POST` | `/api/v1/machines/:id/stop` | operateur | oui | 202 | Arrêter une machine (opération asynchrone). **(alias obsolète, supprimé en phase 11)** |
 | `GET` | `/api/v1/topology/switches` | observateur | non | 200 | Liste des switchs (état voulu). |
 | `POST` | `/api/v1/topology/switches` | operateur | oui | 202 | Créer un switch (opération asynchrone). |
 | `DELETE` | `/api/v1/topology/switches/:id` | operateur | oui | 202 | Supprimer un switch vide (opération asynchrone, compensable). |
