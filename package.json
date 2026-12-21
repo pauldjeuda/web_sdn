@@ -31,6 +31,7 @@
     "bootstrap:real": "tsx scripts/bootstrap-real.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.0",
     "@types/node": "24.10.0",
     "@typescript-eslint/parser": "8.72.2",
