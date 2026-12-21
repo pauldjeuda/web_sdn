@@ -9,8 +9,14 @@ const faults: string[] = [];
 
 async function waitOperation(id: string, timeoutMs = 25_000): Promise<any> {
   const end = Date.now() + timeoutMs; let last: any;
-  while (Date.now() < end) { last = (await a.get(`/operations/${id}`)).json; if (last && TERMINAL.includes(last.statut)) return last; await sleep(300); }
-  throw new Error(`Opération ${id} non terminée : ${last?.statut}`);
+  let status = 0;
+  while (Date.now() < end) {
+    const reply = await a.get(`/operations/${id}`); status = reply.status; last = reply.json;
+    if (status === 429) { await sleep(2000); continue; } // limitation de débit : on ralentit au lieu de conclure à un échec
+    if (last && TERMINAL.includes(last.statut)) return last;
+    await sleep(300);
+  }
+  throw new Error(`Opération ${id} non terminée : statut=${last?.statut} http=${status}`);
 }
 async function fault(kind: string, params: Record<string, unknown> = {}): Promise<string> {
   const reply = await a.post('/simulator/faults', { kind, params }); expect(reply.status).toBe(201); faults.push(reply.json.id); return reply.json.id;
