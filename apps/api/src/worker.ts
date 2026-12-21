@@ -98,6 +98,8 @@ async function applyPolicy(params: Record<string, unknown>): Promise<void> {
 async function verifyPolicy(params: Record<string, unknown>): Promise<void> {
   const machineIds = Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : [];
   if (params.code !== 'isolation') return; // pare-feu et débit : la présence des flux est vérifiée à l'application
+  // Mode réel : aucune sonde de trafic n'existe encore ; la présence de chaque flux est déjà vérifiée à l'application (applyFlow).
+  if (config.INFRA_MODE !== 'simulated') return;
   const allMachines = await rows<{ id: string }>('SELECT id FROM machines WHERE supprime_le IS NULL', {});
   for (const selected of machineIds) for (const other of allMachines.map((machine) => machine.id)) {
     if (selected === other) continue;

@@ -458,6 +458,7 @@ registerFlowRoutes(api, { problem, selectRows, queueOperation, validIdempotency 
 registerPolicyRoutes(api, { problem, selectRows, validIdempotency, publishOperation, activeOperationOnMachines });
 
 api.get('/connectivity/probe', async (req, res) => {
+  if (config.INFRA_MODE !== 'simulated') return problem(res, 501, 'NOT_IMPLEMENTED', 'La sonde de connectivité n’est pas disponible en mode réel : seule la présence des flux est vérifiée.');
   const src = String(req.query.src ?? ''); const dst = String(req.query.dst ?? '');
   const machines = await selectRows<{ id: string; nom: string }>('SELECT id,nom FROM machines WHERE supprime_le IS NULL AND (id IN (:src,:dst) OR nom IN (:src,:dst))', { src, dst });
   const source = machines.find((item) => item.id === src || item.nom === src); const destination = machines.find((item) => item.id === dst || item.nom === dst);

@@ -9,6 +9,9 @@ const schema = z.object({
   CONTROLLER_URL: z.url().default('http://localhost:9000/controller'),
   INFRA_URL: z.url().default('http://localhost:9000/infra'),
   ADAPTER_TOKEN: z.string().min(20),
+  ADAPTER_CA_PATH: z.string().min(1).optional(),
+  ADAPTER_CERT_PATH: z.string().min(1).optional(),
+  ADAPTER_KEY_PATH: z.string().min(1).optional(),
   JWT_PRIVATE_KEY_PATH: z.string().min(1).default('./keys/jwt.key'),
   JWT_PUBLIC_KEY_PATH: z.string().min(1).default('./keys/jwt.pub'),
   JWT_TTL_MINUTES: z.coerce.number().int().positive().default(30),
@@ -26,6 +29,7 @@ const schema = z.object({
   RATE_LIMIT_LOGIN_WINDOW_SEC: z.coerce.number().int().positive().default(900),
   RATE_LIMIT_API_PER_MIN: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_MUTATIONS_PER_MIN: z.coerce.number().int().positive().default(60),
+  VM_WAIT_MS: z.coerce.number().int().min(500).max(600000).default(2700),
   ADAPTER_TIMEOUT_MS: z.coerce.number().int().min(100).max(120000).default(10000),
   OPERATION_LOCK_TTL_MS: z.coerce.number().int().min(1000).max(600000).default(30000),
   OPERATION_LOCK_WAIT_MS: z.coerce.number().int().min(0).max(60000).default(3000),
@@ -43,6 +47,10 @@ const schema = z.object({
   DB_MIGRATOR_USER: z.string().default('sdn_migrator'), DB_MIGRATOR_PASSWORD: z.string().min(1),
 }).refine((values) => values.NODE_ENV !== 'production' || values.COOKIE_SECURE === 'true', {
   message: 'COOKIE_SECURE doit être true en production.', path: ['COOKIE_SECURE'],
+}).refine((values) => [values.ADAPTER_CA_PATH, values.ADAPTER_CERT_PATH, values.ADAPTER_KEY_PATH].filter(Boolean).length % 3 === 0, {
+  message: 'ADAPTER_CA_PATH, ADAPTER_CERT_PATH et ADAPTER_KEY_PATH vont ensemble (mTLS).', path: ['ADAPTER_CA_PATH'],
+}).refine((values) => values.INFRA_MODE !== 'real' || (values.CONTROLLER_URL.startsWith('https://') && values.INFRA_URL.startsWith('https://') && values.ADAPTER_CA_PATH !== undefined), {
+  message: 'En mode réel, CONTROLLER_URL et INFRA_URL doivent être en https:// et le mTLS (ADAPTER_*_PATH) configuré.', path: ['INFRA_MODE'],
 });
 
 const parsed = schema.safeParse(process.env);
