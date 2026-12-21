@@ -23,7 +23,12 @@
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm test",
     "format": "prettier --write .",
-    "test:int": "vitest run --config vitest.int.config.ts"
+    "test:int": "vitest run --config vitest.int.config.ts",
+    "test:lab": "bash scripts/lab/real-lab.sh test",
+    "lab:up": "bash scripts/lab/real-lab.sh up",
+    "lab:down": "bash scripts/lab/real-lab.sh down",
+    "contract:real": "tsx services/simulator/src/contract-check.ts",
+    "bootstrap:real": "tsx scripts/bootstrap-real.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.0",

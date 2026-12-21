@@ -29,6 +29,7 @@ const schema = z.object({
   RATE_LIMIT_LOGIN_WINDOW_SEC: z.coerce.number().int().positive().default(900),
   RATE_LIMIT_API_PER_MIN: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_MUTATIONS_PER_MIN: z.coerce.number().int().positive().default(60),
+  OVS_CONTROLLER_TARGET: z.string().regex(/^(tcp|ssl):[a-zA-Z0-9._-]+:[0-9]{2,5}$/).default('tcp:controller:6653'),
   VM_WAIT_MS: z.coerce.number().int().min(500).max(600000).default(2700),
   ADAPTER_TIMEOUT_MS: z.coerce.number().int().min(100).max(120000).default(10000),
   OPERATION_LOCK_TTL_MS: z.coerce.number().int().min(1000).max(600000).default(30000),

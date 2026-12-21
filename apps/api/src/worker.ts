@@ -209,7 +209,7 @@ async function processReconciliation(params: Record<string, unknown>): Promise<v
     if (targets) break;
   }
   const remainingItems = current.ecarts.filter((item) => item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')) && (!targets || targets.has(`${item.type}:${item.id}`)));
-  if (remainingItems.length) throw new Error(`RECONCILIATION_INCOMPLETE:${remainingItems.length}`);
+  if (remainingItems.length) throw new Error(`RECONCILIATION_INCOMPLETE:${remainingItems.length}:${remainingItems.slice(0, 3).map((item) => `${item.type}/${item.kind}`).join(',')}`);
 }
 
 async function lockKeysFor(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {

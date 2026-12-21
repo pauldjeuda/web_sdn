@@ -1,5 +1,6 @@
 import { controllerClient, infraClient } from './integrations.js';
 import { sequelize } from './db.js';
+import { config } from './config.js';
 import { checkNewLink } from './topology-rules.js';
 import { RefusedError, inspect, jsonObject, machineById, putMachine, rows, waitForVm } from './infra-helpers.js';
 
@@ -29,10 +30,10 @@ export async function linkById(id: string, includeDeleted = false): Promise<Link
   return found;
 }
 /** Noms de ports patch (≤ 15 caractères) dérivés de l'identifiant du lien. */
-export const linkPorts = (linkId: string): { name: string; a: string; b: string } => ({ name: `l-${linkId}`, a: `pa-${linkId.slice(0, 8)}`, b: `pb-${linkId.slice(0, 8)}` });
+export const linkPorts = (linkId: string): { name: string; a: string; b: string } => ({ name: `l-${linkId.slice(0, 8)}`, a: `pa-${linkId.slice(0, 8)}`, b: `pb-${linkId.slice(0, 8)}` });
 
 export async function putBridge(sw: SwitchRow): Promise<void> {
-  await infraClient.request(`/bridges/${encodeURIComponent(sw.nom)}`, { method: 'PUT', body: JSON.stringify({ dpid: sw.dpid, controller_target: 'tcp:controller:6653', fail_mode: 'secure', protocols: 'OpenFlow13' }) });
+  await infraClient.request(`/bridges/${encodeURIComponent(sw.nom)}`, { method: 'PUT', body: JSON.stringify({ dpid: sw.dpid, controller_target: config.OVS_CONTROLLER_TARGET, fail_mode: 'secure', protocols: 'OpenFlow13' }) });
 }
 export async function putLink(link: LinkRow): Promise<void> {
   const a = await switchById(link.extremite_a_id, true); const b = await switchById(link.extremite_b_id, true); const ports = linkPorts(link.id);

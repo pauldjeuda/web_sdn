@@ -8,6 +8,7 @@ const connection = {
   ...(redisUrl.username ? { username: decodeURIComponent(redisUrl.username) } : {}),
   ...(redisUrl.password ? { password: decodeURIComponent(redisUrl.password) } : {}),
   ...(redisUrl.protocol === 'rediss:' ? { tls: {} } : {}),
+  ...(/^\/\d+$/.test(redisUrl.pathname) ? { db: Number(redisUrl.pathname.slice(1)) } : {}),
   maxRetriesPerRequest: null,
 };
 

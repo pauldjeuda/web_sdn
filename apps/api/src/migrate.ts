@@ -12,7 +12,11 @@ async function grantRuntimePrivileges(): Promise<void> {
   const database = process.env.DB_NAME ?? 'sdn'; const appUser = process.env.DB_APP_USER ?? 'sdn_app';
   if (!/^[A-Za-z0-9_]+$/.test(database) || !/^[A-Za-z0-9_]+$/.test(appUser)) throw new Error('Database and user names must be alphanumeric/underscore.');
   const tables = ['utilisateurs', 'hotes', 'switches', 'machines', 'liens', 'regles_flux', 'modeles_politiques', 'operations', 'alertes'];
-  for (const table of tables) await db.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${database}\`.\`${table}\` TO '${appUser}'@'%'`);
+  // Une base neuve n'a pas encore toutes les tables (ex. `alertes`, créée par une migration ultérieure) : seules les tables présentes reçoivent des droits ici,
+  // les autres migrations rappellent cette fonction après leur création.
+  const [present] = await db.query('SELECT table_name AS nom FROM information_schema.tables WHERE table_schema = ?', { replacements: [database] }) as [Array<{ nom: string }>, unknown];
+  const existing = new Set(present.map((row) => row.nom));
+  for (const table of tables.filter((candidate) => existing.has(candidate))) await db.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${database}\`.\`${table}\` TO '${appUser}'@'%'`);
   // InnoDB requires UPDATE privilege for SELECT ... FOR UPDATE. Triggers keep the audit rows immutable.
   await db.query(`GRANT SELECT, INSERT, UPDATE ON \`${database}\`.journal_audit TO '${appUser}'@'%'`);
 }
