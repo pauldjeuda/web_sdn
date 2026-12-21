@@ -52,6 +52,8 @@ app.put('/controller/switches/:dpid/flows/:cookie', (req, res) => {
   if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' });
   const body = req.body as Partial<ObservedFlow>;
   if (typeof body.priority !== 'number' || !body.match || !Array.isArray(body.actions)) return res.status(422).json({ code: 'INVALID_FLOW' });
+  const knownFields = new Set(['in_port', 'eth_src', 'eth_dst', 'eth_type', 'vlan_vid', 'ip_proto', 'ipv4_src', 'ipv4_dst', 'tcp_src', 'tcp_dst', 'udp_src', 'udp_dst']);
+  if (Object.keys(body.match).some((key) => !knownFields.has(key))) return res.status(422).json({ code: 'INVALID_MATCH_FIELD' });
   const cookie = String(req.params.cookie); const next: ObservedFlow = { cookie, table_id: Number(body.table_id ?? 0), priority: body.priority, match: body.match, actions: body.actions, packet_count: 0, byte_count: 0, duration_sec: 0 };
   state.flows.get(bridge.name)?.set(cookie, next); res.json({ status: 'ok' });
 });

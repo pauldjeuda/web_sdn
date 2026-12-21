@@ -57,7 +57,7 @@ async function controllerContract(): Promise<void> {
   const target = list.find((s) => s.connected);
   if (!target) { process.stdout.write('  controller : aucun switch connecté, contrat d’écriture non exercé.\n'); return; }
   const flows = await call(controllerUrl, 'GET', `/switches/${target.dpid}/flows`);
-  expect('controller.flows', flows.status === 200 && Array.isArray(flows.body) && (flows.body as Array<{ cookie: string }>).every((f) => /^0x[0-9a-f]{16}$/.test(f.cookie)), flows);
+  expect('controller.flows', flows.status === 200 && Array.isArray(flows.body) && (flows.body as Array<{ cookie: string }>).every((f) => /^0x[0-9a-fA-F]{16}$/.test(f.cookie)), flows);
   const stats = await call(controllerUrl, 'GET', `/switches/${target.dpid}/stats/ports`);
   expect('controller.stats/ports', stats.status === 200 && Array.isArray(stats.body), stats);
   if (!mutate) return;

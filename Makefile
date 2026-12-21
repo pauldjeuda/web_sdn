@@ -1,4 +1,4 @@
-.PHONY: up down logs check test seed reset e2e contract gen-keys
+.PHONY: up down logs check test seed reset e2e contract gen-keys lab lab-down lab-test
 up:
 	node scripts/bootstrap-env.mjs
 	node scripts/gen-keys.mjs
@@ -22,3 +22,9 @@ contract:
 	npm run contract --workspace=@sdn/simulator
 gen-keys:
 	node scripts/gen-keys.mjs
+lab:
+	bash scripts/lab/real-lab.sh up
+lab-test:
+	bash scripts/lab/real-lab.sh test
+lab-down:
+	bash scripts/lab/real-lab.sh down
