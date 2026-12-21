@@ -1,0 +1,31 @@
+[Unit]
+Description=SDN Infrastructure Agent (OVS et libvirt)
+After=network-online.target openvswitch-switch.service libvirtd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sdnagent
+Group=sdnagent
+SupplementaryGroups=libvirt openvswitch kvm
+EnvironmentFile=@ETC@/agent.env
+# Le jeton est lu depuis un fichier root:sdnagent 0640 et injecté dans l'environnement du seul processus.
+ExecStart=/bin/sh -c 'ADAPTER_TOKEN="$(cat @ETC@/adapter.token)" exec @PREFIX@/agent-venv/bin/python -m sdn_agent'
+Restart=on-failure
+RestartSec=3
+UMask=0007
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+ReadWritePaths=@STATE@ /run/libvirt /run/openvswitch /var/run/openvswitch
+ReadOnlyPaths=@ETC@
+
+[Install]
+WantedBy=multi-user.target
