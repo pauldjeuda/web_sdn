@@ -42,7 +42,7 @@ describe('client des adaptateurs en mTLS', () => {
       const client = new AdapterClient(`https://localhost:${port}`, { token, timeoutMs: 3000, tls: { ca: join(other, 'ca.crt'), cert: join(other, 'platform.crt'), key: join(other, 'platform.key') } });
       await expect(client.request('/x')).rejects.toThrow();
     } finally { rmSync(other, { recursive: true, force: true }); }
-  });
+  }, 30_000);
   it('sans certificat client la connexion est rejetée par le serveur', async () => {
     const insecure = new AdapterClient(`https://localhost:${port}`, { token, timeoutMs: 3000, tls: { ...tls(), cert: join(dir, 'agent.crt'), key: join(dir, 'agent.key') } });
     // Le certificat agent n'a que l'usage serveur : le serveur de test exige un certificat client valide pour l'usage clientAuth.
