@@ -5,10 +5,18 @@
 > Statut au moment de la livraison : **NON VALIDÉ EN ENVIRONNEMENT RÉEL** pour tout ce qui figure dans les cases ci-dessous. Ne rien déclarer « validé » avant d'avoir coché la case et noté le résultat réel dans la colonne « Constat » (§ 9).
 
 ## 0. Prérequis
-- Un hôte **Ubuntu 22.04/24.04 ou Debian 12** avec virtualisation matérielle (ou imbriquée), 8 Go de RAM, 40 Go de disque, accès console, sauvegarde ou instantané de la machine.
+- Un hôte **Ubuntu 24.04** (Python 3.12 et MySQL 8 requis ; Debian/MariaDB non pris en charge) avec virtualisation matérielle (ou imbriquée), 8 Go de RAM, 40 Go de disque, accès console, sauvegarde ou instantané de la machine.
 - Droits `sudo` (les scripts d'installation s'exécutent en root ; rien n'est lancé sans que vous l'ayez demandé).
 - Node.js 24 LTS, Python 3.12, MySQL 8 et Redis (ou Docker), Nginx — comme pour la pile native (`scripts/native-stack.sh`).
 - Le dépôt cloné sur l'hôte, `npm ci` exécuté.
+
+## Voie rapide : le paquet `.deb`
+```bash
+sudo apt install ./sdn-platform_0.1.0_all.deb     # dépendances installées par apt (Node ≥ 22 : voir docs/INSTALLATION.md)
+sudo sdnctl setup                                  # certificats, services, base, administrateur, interface web
+sudo sdnctl check                                  # /api/v1/ready : mode real
+```
+`sdnctl setup` remplace les §§ 2, 3 et 5 ci-dessous. Les ports locaux sont alors : contrôleur `127.0.0.1:8081`, agent `127.0.0.1:8444` (l'interface web occupe 8080/8443). Reprendre ensuite au § 4 (image de machine) puis § 6.
 
 ## 1. Vérifier l'hôte (lecture seule)
 ```bash
@@ -34,7 +42,7 @@ Installe Open vSwitch, libvirt/QEMU, le contrôleur os-ken et l'agent (venv dans
 - [ ] `systemd-analyze security sdn-agent sdn-controller` : exposition raisonnable (noter le score).
 - [ ] Désinstallation testée sur une machine jetable : `sudo bash scripts/real/uninstall.sh` (`--purge-data` efface les données).
 
-Par défaut le contrôleur (`:8080`) et l'agent (`:8443`) n'écoutent que sur `127.0.0.1`. Pour une plateforme sur une autre machine, régler `CONTROLLER_REST_HOST` / `AGENT_HOST` dans `/etc/sdn/*.env`, ouvrir le pare-feu pour la seule machine de la plateforme, puis redémarrer les unités.
+Attention : **les scripts d'installation écrivent `0.0.0.0` par défaut** (mTLS et jeton restent exigés) et les ports 8080/8443, qui sont ceux de l'interface web. Sur un hôte unique, régler `CONTROLLER_REST_HOST=127.0.0.1`, `CONTROLLER_REST_PORT=8081`, `AGENT_HOST=127.0.0.1`, `AGENT_PORT=8444` dans `/etc/sdn/*.env` (ce que fait `sdnctl setup`) et adapter `CONTROLLER_URL`/`INFRA_URL`/`REAL_AGENT_PORT`. Pour une plateforme sur une autre machine, régler `CONTROLLER_REST_HOST` / `AGENT_HOST` dans `/etc/sdn/*.env`, ouvrir le pare-feu pour la seule machine de la plateforme, puis redémarrer les unités.
 
 ## 4. Fournir une image de machine
 Déposer au moins une image qcow2 nommée comme l'image demandée par l'API (par défaut `debian-12`) dans `IMAGES_DIR` (`/var/lib/sdn/images`) :
@@ -47,8 +55,9 @@ sudo install -o sdnagent -m 0640 debian-12.qcow2 /var/lib/sdn/images/debian-12.q
 Dans `.env` (jamais versionné) :
 ```
 INFRA_MODE=real
-CONTROLLER_URL=https://127.0.0.1:8080
-INFRA_URL=https://127.0.0.1:8443
+CONTROLLER_URL=https://127.0.0.1:8081
+INFRA_URL=https://127.0.0.1:8444
+REAL_AGENT_PORT=8444
 ADAPTER_CA_PATH=<chemin>/certs-real/ca.crt
 ADAPTER_CERT_PATH=<chemin>/certs-real/platform.crt
 ADAPTER_KEY_PATH=<chemin>/certs-real/platform.key

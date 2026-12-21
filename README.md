@@ -13,3 +13,6 @@ Le mode courant est simulé. Les composants KVM/OVS/os-ken sont **NON VALIDÉS E
 
 ## Passer en mode réel (KVM + Open vSwitch)
 Suivre [`docs/RECETTE-REELLE.md`](docs/RECETTE-REELLE.md) : `make real-check`, `make real-plan`, installation (`scripts/real/install-all.sh`), contrat (`make real-contract`), démonstration (`make demo`). Le laboratoire `make lab` / `make lab-test` valide sans KVM la plateforme face à un vrai Open vSwitch en espace utilisateur.
+
+## Installer sur un hôte Linux (paquet .deb)
+Voir [`docs/INSTALLATION.md`](docs/INSTALLATION.md) : `sudo apt install ./sdn-platform_*.deb` puis `sudo sdnctl setup`. Le paquet est produit par `npm run package:deb` et par le job CI `paquet-deb`.

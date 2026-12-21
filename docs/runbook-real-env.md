@@ -25,8 +25,8 @@ Installe Open vSwitch, libvirt/QEMU, le contrôleur os-ken 5.0.0 et l'agent (ven
 Dans `.env` (jamais versionné) :
 ```
 INFRA_MODE=real
-CONTROLLER_URL=https://hote-kvm.example:8080
-INFRA_URL=https://hote-kvm.example:8443
+CONTROLLER_URL=https://hote-kvm.example:8081
+INFRA_URL=https://hote-kvm.example:8444
 ADAPTER_CA_PATH=/chemin/ca.crt
 ADAPTER_CERT_PATH=/chemin/platform.crt
 ADAPTER_KEY_PATH=/chemin/platform.key
