@@ -28,7 +28,8 @@
     "lab:up": "bash scripts/lab/real-lab.sh up",
     "lab:down": "bash scripts/lab/real-lab.sh down",
     "contract:real": "tsx services/simulator/src/contract-check.ts",
-    "bootstrap:real": "tsx scripts/bootstrap-real.ts"
+    "bootstrap:real": "tsx scripts/bootstrap-real.ts",
+    "demo": "tsx scripts/demo.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
