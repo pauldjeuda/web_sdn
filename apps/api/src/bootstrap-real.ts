@@ -6,8 +6,8 @@
 import { randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { QueryTypes } from 'sequelize';
-import { initializeDatabase, sequelize, User } from '../apps/api/src/db.js';
-import { config } from '../apps/api/src/config.js';
+import { initializeDatabase, sequelize, User } from './db.js';
+import { config } from './config.js';
 
 const HOST_ID = '30000000-0000-4000-8000-000000000001';
 const name = process.env.REAL_HOST_NAME ?? 'hote-reel-01';
