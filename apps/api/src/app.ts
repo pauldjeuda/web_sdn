@@ -32,7 +32,7 @@ import { registerFlowRoutes } from './flows-routes.js';
 import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
 import { listAlerts } from './alerts.js';
 import { METRICS_RETENTION_HOURS, readActiveAlerts, readLatestPorts, readMetricHistory } from './monitoring.js';
-import { readLastReport, runReconciliation } from './reconciliation.js';
+import { readHistory, readLastReport, runReconciliation } from './reconciliation.js';
 
 type SessionClaims = jwt.JwtPayload & { role: Role; tv: number; sub: string; iat: number };
 declare global { namespace Express { interface Request { user?: User; requestId: string } } }
@@ -359,15 +359,29 @@ api.post('/reconciliation/run', async (req, res) => {
     return res.status(202).json({ status: 'terminee', rapport: report });
   } catch (error) { return res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: error instanceof Error ? error.message : 'Réconciliation indisponible.' }); }
 });
+const fixBody = z.object({ cibles: z.array(z.object({ type: z.enum(['switch', 'machine', 'link', 'flow']), id: z.string().min(1).max(80) }).strict()).min(1).max(200).optional() }).strict();
+api.get('/reconciliation/history', async (req, res) => {
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20) || 20));
+  try { const items = await readHistory(limit); res.json({ items, total: items.length }); }
+  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de réconciliation indisponible.' }); }
+});
 api.post('/reconciliation/fix', async (req, res) => {
   const key = validIdempotency(req);
   if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
   const report = await readLastReport();
   if (!report) return problem(res, 409, 'RECONCILIATION_NOT_RUN', 'Lancez une comparaison avant de demander une correction.');
   if (!report.total) return problem(res, 409, 'NO_DRIFT_FOUND', 'Aucun écart à corriger.');
+  const selection = fixBody.safeParse(req.body ?? {});
+  if (!selection.success) return problem(res, 422, 'VALIDATION_FAILED', 'La sélection d’écarts à corriger est invalide.', { violations: selection.error.issues });
+  const cibles = selection.data.cibles;
+  if (cibles) {
+    const fixable = new Set(report.ecarts.filter((item) => item.corrigeable && item.kind !== 'NON_GERE').map((item) => `${item.type}:${item.id}`));
+    const unknown = cibles.filter((item) => !fixable.has(`${item.type}:${item.id}`));
+    if (unknown.length) return problem(res, 422, 'DRIFT_NOT_FIXABLE', 'Certains écarts choisis n’existent pas dans le dernier rapport ou ne sont pas corrigeables.', { cibles: unknown });
+  }
   const [busyHost] = await selectRows<{ id: string }>(`SELECT id FROM operations WHERE type='reconcilier' AND cible_id=:host AND statut IN (${ACTIVE_SQL}) LIMIT 1`, { host: report.host_id });
   if (busyHost) return problem(res, 409, 'TARGET_BUSY', 'Une correction est déjà en cours sur cet hôte.', { operation_id: busyHost.id });
-  const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id }, idempotencyKey: key });
+  const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id, ...(cibles ? { cibles } : {}) }, idempotencyKey: key });
   return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
 });
 api.get('/operations', async (_req, res) => {
@@ -453,7 +467,7 @@ api.get('/connectivity/probe', async (req, res) => {
 });
 
 const simulatorFaultSchema = z.object({
-  kind: z.enum(['latency', 'fail_next', 'fail_endpoint', 'partition', 'switch_disconnect', 'link_down', 'controller_restart', 'drift_remove_flow', 'drift_add_foreign_flow', 'vm_crash']),
+  kind: z.enum(['latency', 'fail_next', 'fail_endpoint', 'partition', 'switch_disconnect', 'link_down', 'controller_restart', 'drift_remove_flow', 'drift_add_foreign_flow', 'drift_add_managed_flow', 'drift_modify_flow', 'drift_remove_vm', 'drift_remove_bridge', 'drift_remove_link', 'vm_crash']),
   params: z.record(z.string(), z.unknown()).default({}),
 }).strict();
 api.post('/simulator/faults', async (req, res) => {

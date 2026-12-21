@@ -7,6 +7,7 @@ import { sequelize, type User } from './db.js';
 import { ACTIVE_STATUSES } from './operation-states.js';
 import { loadActiveRules, loadNetworkModel } from './network-model.js';
 import { normalizeRule, protectedConfig } from './flows-ops.js';
+import { runReconciliation } from './reconciliation.js';
 
 type Deps = {
   problem: (res: Response, status: number, code: string, detail: string, extra?: Record<string, unknown>) => Response;
@@ -98,6 +99,19 @@ export function registerFlowRoutes(api: Router, deps: Deps): void {
       return res.status(200).json({ id: row.id, etat: 'supprime' });
     }
     const result = await queueOperation({ type: 'supprimer_regle', targetType: 'regles_flux', targetId: String(row.id), user: req.user as User, params: { nom: row.nom, switch_id: row.switch_id }, snapshot: present(row), idempotencyKey: key });
+    return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
+  });
+  /** Réapplique une règle appliquée mais désynchronisée : l'écart est constaté à l'instant, puis corrigé par une opération de réconciliation ciblée sur cette seule règle. */
+  api.post('/flows/:id/reapply', async (req, res) => {
+    const row = await find(String(req.params.id)); if (!row) return problem(res, 404, 'NOT_FOUND', 'Règle introuvable.');
+    const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
+    if (row.etat !== 'applique') return problem(res, 409, 'RULE_NOT_APPLIED', 'Seule une règle appliquée peut être réappliquée.');
+    const active = await busy(String(row.id)); if (active) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur cette règle.', { operation_id: active });
+    const report = await runReconciliation();
+    const drift = report.ecarts.find((item) => item.type === 'flow' && item.id === String(row.id) && item.corrigeable);
+    if (!drift) return problem(res, 409, 'RULE_IN_SYNC', 'Cette règle est déjà synchronisée avec le switch.');
+    const [host] = await selectRows<{ id: string }>('SELECT id FROM hotes WHERE supprime_le IS NULL ORDER BY nom LIMIT 1');
+    const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: host?.id ?? report.host_id, user: req.user as User, params: { report_id: report.id, cibles: [{ type: 'flow', id: String(row.id) }] }, idempotencyKey: key });
     return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
   });
   api.post('/flows/:id/apply', async (req, res) => {

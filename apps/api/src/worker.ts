@@ -21,7 +21,7 @@ import { inverseOf, type Virtual } from './rollback-inverse.js';
 import { isRollbackable, loadOp, markRolledBack, type OpRow } from './rollback.js';
 import { deleteMeters, metersOf, putMeters, removeInstanceOnController, restoreInstanceOnController, verifyInstanceRemoved } from './policies-ops.js';
 import { applyFlowOperation, compensateFlowOperation, isFlowType, lockTargetsFlow, validateFlow, verifyFlowOperation } from './flows-ops.js';
-import { applyTopology, compensateTopology, isTopologyType, lockTargetsTopology, validateTopology, verifyTopology } from './topology-ops.js';
+import { applyTopology, compensateTopology, isTopologyType, linkById, lockTargetsTopology, putBridge, putLink, switchById, validateTopology, verifyTopology } from './topology-ops.js';
 import { RefusedError, jsonObject, rows, machineById, inspect, waitForVm, putMachine, applyFlow, deleteFlowSafe, type FlowRow, type MachineRow } from './infra-helpers.js';
 const lockStore = await import('ioredis').then(({ Redis }) => new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 }));
 const activeOperationStatuses: readonly string[] = ACTIVE_STATUSES;
@@ -153,8 +153,13 @@ async function processRollback(item: OperationRow, params: Record<string, unknow
   }
 }
 
+/** Ordre de réparation : les ponts avant les liens, les liens avant les machines, les règles en dernier (elles dépendent des ponts). */
+const REPAIR_ORDER: Record<DriftItem['type'], number> = { switch: 0, link: 1, machine: 2, flow: 3 };
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 async function repairDrift(item: DriftItem): Promise<void> {
   if (!item.corrigeable) return;
+  if (item.type === 'switch') { await putBridge(await switchById(item.id)); await sleep(300); return; }
+  if (item.type === 'link') { await putLink(await linkById(item.id)); return; }
   if (item.type === 'machine') {
     const machine = await machineById(item.id);
     const observed = (await inspect()).vms.find((vm) => vm.id === machine.id || vm.name === machine.nom);
@@ -190,11 +195,19 @@ async function processReconciliation(params: Record<string, unknown>): Promise<v
   const report = await readReport(params.report_id);
   if (!report) throw new Error('RECONCILIATION_REPORT_EXPIRED');
   const onlyFlows = params.only_flows === true;
-  const actionable = report.ecarts.filter((item) => item.corrigeable && item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')));
-  for (const drift of actionable) await repairDrift(drift);
-  const after = await runReconciliation();
-  const remaining = onlyFlows ? after.ecarts.filter((item) => item.type === 'flow' && item.kind !== 'NON_GERE' && item.kind !== 'SUPPLEMENTAIRE').length : after.total;
-  if (remaining) throw new Error(`RECONCILIATION_INCOMPLETE:${remaining}`);
+  const targets = Array.isArray(params.cibles) ? new Set((params.cibles as Array<{ type: string; id: string }>).map((item) => `${item.type}:${item.id}`)) : null;
+  const wanted = (item: DriftItem): boolean => item.corrigeable && item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')) && (!targets || targets.has(`${item.type}:${item.id}`));
+  // Plusieurs passes : recréer un pont efface ses règles, qui ne sont détectées qu'à la comparaison suivante.
+  let current = report;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const actionable = current.ecarts.filter(wanted).sort((a, b) => REPAIR_ORDER[a.type] - REPAIR_ORDER[b.type]);
+    if (!actionable.length) break;
+    for (const drift of actionable) await repairDrift(drift);
+    current = await runReconciliation();
+    if (targets) break;
+  }
+  const remainingItems = current.ecarts.filter((item) => item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')) && (!targets || targets.has(`${item.type}:${item.id}`)));
+  if (remainingItems.length) throw new Error(`RECONCILIATION_INCOMPLETE:${remainingItems.length}`);
 }
 
 async function lockKeysFor(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {

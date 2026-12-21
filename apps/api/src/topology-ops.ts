@@ -18,12 +18,12 @@ const params = (item: TopologyOperation): Record<string, unknown> => jsonObject(
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const ignore404 = (error: unknown): void => { if (!(error instanceof Error && error.message === 'ADAPTER_404')) throw error; };
 
-async function switchById(id: string, includeDeleted = false): Promise<SwitchRow> {
+export async function switchById(id: string, includeDeleted = false): Promise<SwitchRow> {
   const [found] = await rows<SwitchRow>(`SELECT id,hote_id,nom,dpid,supprime_le FROM switches WHERE id=:id ${includeDeleted ? '' : 'AND supprime_le IS NULL'} LIMIT 1`, { id });
   if (!found) throw new RefusedError('SWITCH_NOT_FOUND');
   return found;
 }
-async function linkById(id: string, includeDeleted = false): Promise<LinkRow> {
+export async function linkById(id: string, includeDeleted = false): Promise<LinkRow> {
   const [found] = await rows<LinkRow>(`SELECT id,type,extremite_a_id,extremite_b_id,debit_max_mbps,supprime_le FROM liens WHERE id=:id ${includeDeleted ? '' : 'AND supprime_le IS NULL'} LIMIT 1`, { id });
   if (!found) throw new RefusedError('LINK_NOT_FOUND');
   return found;
@@ -31,10 +31,10 @@ async function linkById(id: string, includeDeleted = false): Promise<LinkRow> {
 /** Noms de ports patch (≤ 15 caractères) dérivés de l'identifiant du lien. */
 export const linkPorts = (linkId: string): { name: string; a: string; b: string } => ({ name: `l-${linkId}`, a: `pa-${linkId.slice(0, 8)}`, b: `pb-${linkId.slice(0, 8)}` });
 
-async function putBridge(sw: SwitchRow): Promise<void> {
+export async function putBridge(sw: SwitchRow): Promise<void> {
   await infraClient.request(`/bridges/${encodeURIComponent(sw.nom)}`, { method: 'PUT', body: JSON.stringify({ dpid: sw.dpid, controller_target: 'tcp:controller:6653', fail_mode: 'secure', protocols: 'OpenFlow13' }) });
 }
-async function putLink(link: LinkRow): Promise<void> {
+export async function putLink(link: LinkRow): Promise<void> {
   const a = await switchById(link.extremite_a_id, true); const b = await switchById(link.extremite_b_id, true); const ports = linkPorts(link.id);
   await infraClient.request(`/links/${ports.name}`, { method: 'PUT', body: JSON.stringify({ bridge_a: a.nom, port_a: ports.a, bridge_b: b.nom, port_b: ports.b }) });
 }

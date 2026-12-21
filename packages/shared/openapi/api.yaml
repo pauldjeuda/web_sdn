@@ -205,6 +205,21 @@ paths:
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /flows/{id}/reapply:
+    post:
+      summary: "Réapplique une règle désynchronisée (écart observé) sur son switch (opération)."
+      security: [{ session: [] }]
+      x-role-minimal: operateur
+      x-idempotent: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 80 } }
+      responses:
+        '202': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /flows/preview:
     post:
       summary: "Aperçu d’une règle : conflits et protection de la gestion (RG5)."
@@ -470,7 +485,7 @@ paths:
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /reconciliation/fix:
     post:
-      summary: "Corrige les écarts (opération asynchrone)."
+      summary: "Corrige tous les écarts corrigeables, ou ceux choisis (`cibles`), par opération asynchrone."
       security: [{ session: [] }]
       x-role-minimal: operateur
       x-idempotent: true
@@ -482,6 +497,16 @@ paths:
         '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '422': { description: Saisie invalide ou Idempotency-Key absente, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
         '409': { description: Élément verrouillé (TARGET_BUSY) ou requête identique en cours, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+  /reconciliation/history:
+    get:
+      summary: "Historique des comparaisons (50 dernières)."
+      security: [{ session: [] }]
+      x-role-minimal: observateur
+      x-idempotent: false
+      responses:
+        '200': { description: Succès }
+        '401': { description: Session absente ou expirée, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
+        '403': { description: Rôle insuffisant, content: { application/json: { schema: { $ref: '#/components/schemas/Probleme' } } } }
   /reconciliation/run:
     post:
       summary: "Compare immédiatement l’état voulu et l’état réel."

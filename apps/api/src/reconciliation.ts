@@ -22,6 +22,9 @@ type ObservedFlow = { cookie: string; priority: number; table_id: number; match:
 type ObservedLink = { src?: { dpid?: string }; dst?: { dpid?: string }; state?: string };
 const redis = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
 const reportTtlSeconds = 24 * 60 * 60;
+const HISTORY_SIZE = 50;
+export type ReportSummary = { id: string; debut: string; fin: string; total: number; par_type: Record<string, number>; non_geres: number };
+function countBy(items: DriftItem[]): Record<string, number> { const counts: Record<string, number> = {}; for (const item of items) if (item.kind !== 'NON_GERE') counts[item.type] = (counts[item.type] ?? 0) + 1; return counts; }
 const activeStatuses = ['en_attente', 'validation', 'application', 'verification', 'retour_arriere'];
 
 async function ensureRedis(): Promise<void> { if (redis.status === 'wait') await redis.connect(); }
@@ -69,7 +72,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
     if (activeTargets.has(`switches:${item.id}`)) continue;
     const bridge = observedBridgeByDpid.get(item.dpid.toLowerCase());
     const connection = observedSwitchByDpid.get(item.dpid.toLowerCase());
-    if (!bridge) add(drift('switch', 'MANQUANT', item.id, `Le pont ${item.nom} (${item.dpid}) est absent.`, false));
+    if (!bridge) add(drift('switch', 'MANQUANT', item.id, `Le pont ${item.nom} (${item.dpid}) est absent.`, true));
     else if (!connection?.connected) add(drift('switch', 'DIVERGENT', item.id, `Le switch ${item.nom} est présent mais non connecté au contrôleur.`, false));
     await sequelize.query('UPDATE switches SET statut_sync=:status WHERE id=:id', { replacements: { id: item.id, status: bridge && connection?.connected ? 'applique' : 'ecart' } });
   }
@@ -97,7 +100,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
       return (left === a.dpid.toLowerCase() && right === b.dpid.toLowerCase()) || (left === b.dpid.toLowerCase() && right === a.dpid.toLowerCase());
     });
     const status = observed && (item.etat === 'actif' ? observed.state === 'up' : observed.state === 'down') ? 'applique' : 'ecart';
-    if (!observed) add(drift('link', 'MANQUANT', item.id, `Le lien entre ${a.nom} et ${b.nom} est absent.`, false));
+    if (!observed) add(drift('link', 'MANQUANT', item.id, `Le lien entre ${a.nom} et ${b.nom} est absent.`, true));
     else if (status === 'ecart') add(drift('link', 'DIVERGENT', item.id, `Le lien entre ${a.nom} et ${b.nom} est en panne.`, false));
     await sequelize.query('UPDATE liens SET statut_sync=:status WHERE id=:id', { replacements: { id: item.id, status } });
   }
@@ -125,10 +128,16 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
     }
   }
 
+  // Éléments présents sur l'hôte mais inconnus de la plateforme : signalés, jamais modifiés ni supprimés.
+  const knownDpids = new Set(desiredSwitches.map((item) => item.dpid.toLowerCase()));
+  for (const bridge of inspect.bridges) if (!knownDpids.has(bridge.dpid.toLowerCase())) add(drift('switch', 'NON_GERE', bridge.name, `Pont non géré observé : ${bridge.name} (${bridge.dpid}) ; il ne sera jamais modifié.`));
+  const knownVms = new Set(desiredMachines.flatMap((item) => [item.id, item.nom]));
+  for (const vm of inspect.vms) if (!knownVms.has(vm.id) && !knownVms.has(vm.name)) add(drift('machine', 'NON_GERE', vm.name, `Machine non gérée observée : ${vm.name} ; elle ne sera jamais modifiée.`));
   report.ecarts.sort((a, b) => a.type.localeCompare(b.type) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
   report.total = report.ecarts.filter((item) => item.kind !== 'NON_GERE').length;
   report.fin = new Date().toISOString();
   await redis.set(`recon:last:${hostId}`, JSON.stringify(report), 'EX', reportTtlSeconds);
+  await redis.multi().lpush(`recon:history:${hostId}`, JSON.stringify({ id: report.id, debut: report.debut, fin: report.fin, total: report.total, par_type: countBy(report.ecarts), non_geres: report.ecarts.filter((item) => item.kind === 'NON_GERE').length })).ltrim(`recon:history:${hostId}`, 0, HISTORY_SIZE - 1).expire(`recon:history:${hostId}`, reportTtlSeconds * 7).exec();
   if (report.total) {
     await openAlert({ cle: `drift-detected:${hostId}`, code: 'DRIFT_DETECTED', gravite: 'avertissement', cibleType: 'hote', cibleId: hostId, message: `${report.total} écart(s) entre l’état voulu et l’état observé.` });
   } else await resolveAlert(`drift-detected:${hostId}`);
@@ -141,6 +150,13 @@ export async function readLastReport(): Promise<ReconciliationReport | null> {
   const hosts = await rows<{ id: string }>('SELECT id FROM hotes WHERE supprime_le IS NULL ORDER BY nom LIMIT 1');
   const raw = await redis.get(`recon:last:${hosts[0]?.id ?? 'unknown'}`);
   return raw ? JSON.parse(raw) as ReconciliationReport : null;
+}
+
+/** Historique des comparaisons (50 dernières), du plus récent au plus ancien. */
+export async function readHistory(limit = 20): Promise<ReportSummary[]> {
+  await ensureRedis();
+  const hosts = await rows<{ id: string }>('SELECT id FROM hotes WHERE supprime_le IS NULL ORDER BY nom LIMIT 1');
+  return (await redis.lrange(`recon:history:${hosts[0]?.id ?? 'unknown'}`, 0, Math.min(limit, HISTORY_SIZE) - 1)).map((item) => JSON.parse(item) as ReportSummary);
 }
 
 export async function readReport(id: string): Promise<ReconciliationReport | null> {

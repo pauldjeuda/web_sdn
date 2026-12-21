@@ -49,6 +49,7 @@
 | `PATCH` | `/api/v1/flows/:id` | operateur | oui | 200 | Modifie une règle en brouillon. |
 | `DELETE` | `/api/v1/flows/:id` | operateur | oui | 202 | Supprime un brouillon, ou retire une règle appliquée par opération. |
 | `POST` | `/api/v1/flows/:id/apply` | operateur | oui | 202 | Applique une règle brouillon sur le switch (opération). |
+| `POST` | `/api/v1/flows/:id/reapply` | operateur | oui | 202 | Réapplique une règle désynchronisée (écart observé) sur son switch (opération). |
 | `POST` | `/api/v1/flows/preview` | operateur | non | 200 | Aperçu d’une règle : conflits et protection de la gestion (RG5). |
 | `GET` | `/api/v1/policies/templates` | observateur | non | 200 | Catalogue des modèles de politiques. |
 | `GET` | `/api/v1/policies/instances` | observateur | non | 200 | Modèles de politiques actuellement appliqués. |
@@ -69,7 +70,8 @@
 | `GET` | `/api/v1/alerts` | observateur | non | 200 | Alertes ouvertes ou résolues. |
 | `GET` | `/api/v1/reconciliation` | observateur | non | 200 | Dernier rapport de comparaison voulu / réel. |
 | `POST` | `/api/v1/reconciliation/run` | operateur | non | 202 | Compare immédiatement l’état voulu et l’état réel. |
-| `POST` | `/api/v1/reconciliation/fix` | operateur | oui | 202 | Corrige les écarts (opération asynchrone). |
+| `GET` | `/api/v1/reconciliation/history` | observateur | non | 200 | Historique des comparaisons (50 dernières). |
+| `POST` | `/api/v1/reconciliation/fix` | operateur | oui | 202 | Corrige tous les écarts corrigeables, ou ceux choisis (`cibles`), par opération asynchrone. |
 | `GET` | `/api/v1/users` | administrateur | non | 200 | Liste des comptes. |
 | `POST` | `/api/v1/users` | administrateur | oui | 201 | Crée un compte (mot de passe initial affiché une fois). |
 | `PATCH` | `/api/v1/users/:id` | administrateur | oui | 200 | Modifie le rôle ou l’état d’un compte. |
