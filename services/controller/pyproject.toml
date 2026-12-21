@@ -1,0 +1,21 @@
+[project]
+name = "sdn-controller"
+version = "0.2.0"
+description = "Contrôleur OpenFlow 1.3 (os-ken) exposant le contrat controller.yaml, sans logique métier."
+requires-python = ">=3.12,<3.13"
+dependencies = ["os-ken==5.0.0"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.14.5", "mypy==1.18.2"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+files = ["sdn_controller"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
