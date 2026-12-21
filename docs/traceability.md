@@ -37,7 +37,7 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 
 | Exigence | Réalisation | Tests |
 |---|---|---|
-| Routes du cahier (`/topology/machines`, `/metrics`, `/alerts?statut=`) | `access.ts` (registre), alias obsolètes `/machines…` avec en-têtes `Deprecation`/`Link` (supprimés en phase 11) | `contrat.int.test.ts` |
+| Routes du cahier (`/topology/machines`, `/metrics`, `/alerts?statut=`) | `access.ts` (registre), alias `/machines…` supprimés en phase 11 (404) | `contrat.int.test.ts` |
 | Idempotency-Key uniforme (mutations) | middleware `applyIdempotency` : rejeu, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_IN_PROGRESS`, secrets masqués | `contrat.int.test.ts` |
 | Machine d'états des opérations (cahier §6.6) | `operation-states.ts`, `worker.ts` (`runOperation`) | `operation-states.test.ts`, `operations.int.test.ts` |
 | RG7 retour arrière | échec → `retour_arriere` → `annulee`, ou `echec` si impossible | `operations.int.test.ts` (`RG7 …`) |
@@ -93,3 +93,13 @@ La liste de validations réelles reste dans [`PENDING-REAL-ENV.md`](PENDING-REAL
 | Plateforme en `INFRA_MODE=real` | `adapter-client.ts`, `config.ts`, `topology-ops.ts`, `worker.ts` | `apps/api/test/lab/real-lab.lab.test.ts` : 7 scénarios (pont, lien, flux, dérives, recréation, suppression) |
 | Installation reproductible | `scripts/real/install-*.sh`, `deploy/systemd/*` | Exécutée avec `--skip-system` ; hôte réel non validé |
 | Contrat d'adaptateur | `services/simulator/src/contract-check.ts` | 30 vérifications : simulateur, agent mémoire (mTLS), laboratoire |
+
+## Phase 11 — qualité
+
+| Exigence | Réalisation | Test |
+|---|---|---|
+| Suppression des alias de routes | `access.ts`, `app.ts` | `contrat.int.test.ts` (404 sur `/machines`) |
+| Accessibilité WCAG 2.1 AA | contrastes corrigés (`styles.css`) | `accessibilite.spec.mjs` (axe, toutes les pages) |
+| Performance (p95 lectures < 500 ms, opérations < 5 s) | — | `perf.int.test.ts` |
+| Pas de pollution entre campagnes | `global-teardown.ts` | campagne d'intégration rejouable sur la même base |
+| Dépendances sans vulnérabilité haute | `npm audit`, `pip-audit` (job CI `audit`) | CI |

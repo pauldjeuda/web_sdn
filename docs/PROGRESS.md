@@ -74,3 +74,7 @@ Voir [`phases/09.md`](phases/09.md). Réparation des switchs, liens, machines et
 ## 21 décembre 2026 — Phase 10 (mode réel)
 
 Voir [`phases/10.md`](phases/10.md). Agent et contrôleur os-ken réécrits, mTLS, scripts d'installation et unités systemd, laboratoire avec un vrai Open vSwitch (espace utilisateur) : 7 scénarios réels verts. libvirt/KVM et datapath noyau restent **NON VALIDÉS EN ENVIRONNEMENT RÉEL**.
+
+## 21 décembre 2026 — Phase 11 (qualité)
+
+Voir [`phases/11.md`](phases/11.md). Alias de routes supprimés, accessibilité WCAG 2.1 AA vérifiée par axe, tests de performance, campagnes rejouables, tests e2e stabilisés, audit des dépendances en CI. 138 tests d’intégration, 69 unitaires, 9 e2e verts.
