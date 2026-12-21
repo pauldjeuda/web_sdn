@@ -128,7 +128,7 @@ describe('CU5 · robustesse', () => {
   it('RG6 la création, l’application et le retrait d’une règle sont journalisés', async () => {
     const f = await applied({ criteres: { ipv4_src: '10.77.6.1' } });
     const del = await a.request('DELETE', `/flows/${f.id}`); await waitOp(del.json.operation_id);
-    const journal = JSON.stringify((await a.get('/audit?limit=300')).json);
+    const journal = JSON.stringify((await a.get('/audit?limit=200')).json);
     expect(journal).toContain('regle.creer');
     expect(journal).toContain(`"cible_id":"${f.id}"`);
   });
