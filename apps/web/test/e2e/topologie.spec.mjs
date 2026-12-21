@@ -59,15 +59,24 @@ test('édite la topologie : carte React Flow, câblage glisser-déposer, console
   await expect(created).toContainText('Actif', { timeout: 20_000 });
 
   // Câblage par glisser-déposer : nouveau switch → s3.
-  const from = await stableBox(created.locator('.react-flow__handle.source').first());
-  const to = await stableBox(s3.locator('.react-flow__handle.target').first());
-  expect(from && to).toBeTruthy();
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(to.x + to.width / 2 - 20, to.y + to.height / 2, { steps: 12 });
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
-  await page.mouse.up();
-  await expect.poll(async () => (await json(await page.request.get('/api/v1/topology/links'))).total, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  // La carte se recentre et se rafraîchit en direct : on retente le geste (position relue à chaque essai) plutôt que de supposer une carte immobile.
+  const linksBefore = (await json(await page.request.get('/api/v1/topology/links'))).total;
+  let linked = false;
+  for (let attempt = 0; attempt < 4 && !linked; attempt += 1) {
+    const from = await stableBox(created.locator('.react-flow__handle.source').first());
+    const to = await stableBox(s3.locator('.react-flow__handle.target').first());
+    expect(from && to).toBeTruthy();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2 - 20, to.y + to.height / 2, { steps: 12 });
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
+    await page.mouse.up();
+    try {
+      await expect.poll(async () => (await json(await page.request.get('/api/v1/topology/links'))).total, { timeout: 8_000 }).toBeGreaterThan(linksBefore);
+      linked = true;
+    } catch { await page.waitForTimeout(500); }
+  }
+  expect(linked, 'le glisser-déposer crée un lien').toBe(true);
   const links = (await json(await page.request.get('/api/v1/topology/links'))).items;
   const topology = await json(await page.request.get('/api/v1/topology'));
   const newSwitch = topology.switches.find((item) => item.nom === name);
