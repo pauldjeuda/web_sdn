@@ -13,4 +13,10 @@ export async function hit(redis: Redis, key: string, max: number, windowSec: num
   if (ttl < 0) await redis.expire(redisKey, windowSec);
   return { allowed: count <= max, count, retryAfterSec: ttl > 0 ? ttl : windowSec };
 }
+/** Rend un essai à la fenêtre (connexion réussie) sans jamais descendre sous zéro. */
+export async function refund(redis: Redis, key: string): Promise<void> {
+  if (redis.status === 'wait') await redis.connect();
+  const redisKey = `rate:${key}`;
+  if (await redis.decr(redisKey) <= 0) await redis.del(redisKey);
+}
 export const digest = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 32);

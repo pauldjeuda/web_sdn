@@ -1,0 +1,21 @@
+[Unit]
+Description=Atelier SDN — service privilégié (installation des ressources du catalogue, liste fermée)
+Before=sdn-api.service
+
+[Service]
+Type=simple
+User=root
+# La socket (0660) n'est accessible qu'au groupe de la plateforme.
+Group=sdn-platform
+RuntimeDirectory=sdn
+RuntimeDirectoryMode=0750
+Environment=HELPER_SOCKET=/run/sdn/helper.sock
+WorkingDirectory=/opt/sdn/platform/apps/api
+ExecStart=/opt/sdn/node/bin/node dist/helper.js
+Restart=on-failure
+RestartSec=3
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ObservedFlow } from '@sdn/shared';
+import { cookieForRule } from '@sdn/netmodel';
 
 export type SimPort = { port_no: number; name: string; mac: string; state: 'up' | 'down'; type: string; peer?: string };
 export type SimBridge = { id: string; name: string; dpid: string; controller: string; fail_mode: string; protocols: string[]; ports: SimPort[]; connected: boolean; connected_at: string | null };
@@ -35,6 +36,11 @@ export function createState(): SimulatorState {
   void hostId;
   return state;
 }
+/** Les cookies sont comparés sans tenir compte de la casse (un contrôleur réel les manipule comme des entiers). */
+export function deleteFlow(flows: Map<string, unknown> | undefined, cookie: string): void {
+  if (!flows) return;
+  for (const key of [...flows.keys()]) if (key.toLowerCase() === cookie.toLowerCase()) flows.delete(key);
+}
 export function nextPort(state: SimulatorState, bridge: string): number {
   const ports = state.bridges.get(bridge)?.ports ?? [];
   return ports.reduce((max, port) => Math.max(max, port.port_no), 0) + 1;
@@ -56,7 +62,16 @@ export function addFault(state: SimulatorState, kind: string, params: Record<str
     if (params.keep_flows === false) for (const flows of state.flows.values()) flows.clear();
     for (const bridge of state.bridges.values()) { bridge.connected = true; bridge.connected_at = new Date().toISOString(); }
   }
-  if (kind === 'drift_remove_flow') state.flows.get(String(params.switch ?? 's1'))?.delete(String(params.cookie ?? '0x53444e0000000000'));
+  if (kind === 'drift_remove_flow') deleteFlow(state.flows.get(String(params.switch ?? 's1')), String(params.cookie ?? '0x53444e0000000000'));
+  if (kind === 'drift_add_foreign_flow') state.flows.get(String(params.switch ?? 's1'))?.set(String(params.cookie ?? '0xdeadbeef00000001'), { cookie: String(params.cookie ?? '0xdeadbeef00000001'), table_id: 0, priority: Number(params.priority ?? 50), match: { eth_type: 2048 }, actions: [{ type: 'drop' }], packet_count: 0, byte_count: 0, duration_sec: 0 });
+  if (kind === 'drift_add_managed_flow') { const cookie = cookieForRule(Number(params.rule ?? 999_999)); state.flows.get(String(params.switch ?? 's1'))?.set(cookie, { cookie, table_id: 0, priority: Number(params.priority ?? 50), match: { eth_type: 2048 }, actions: [{ type: 'drop' }], packet_count: 0, byte_count: 0, duration_sec: 0 }); }
+  if (kind === 'drift_modify_flow') { for (const [key, flow] of state.flows.get(String(params.switch ?? 's1')) ?? []) if (key.toLowerCase() === String(params.cookie ?? '').toLowerCase()) flow.priority += 1; }
+  if (kind === 'drift_remove_vm') state.vms.delete(String(params.vm ?? ''));
+  if (kind === 'drift_remove_bridge') { const name = String(params.switch ?? ''); state.bridges.delete(name); state.flows.delete(name); }
+  if (kind === 'drift_remove_link') {
+    const portName = String(params.link ?? params.name ?? '');
+    for (const bridge of state.bridges.values()) bridge.ports = bridge.ports.filter((port) => port.name !== portName && port.peer !== portName);
+  }
   if (kind === 'vm_crash') { const vm = state.vms.get(String(params.vm ?? '')); if (vm) vm.state = 'shutoff'; }
   return fault;
 }

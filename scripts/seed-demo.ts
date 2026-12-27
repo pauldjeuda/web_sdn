@@ -35,15 +35,7 @@ async function seedTopology(): Promise<void> {
       { replacements: { id: `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`, a: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`, b: `20000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}` } },
     );
   }
-  const templates = [
-    ['isolation', 'Isolation', 'Isole totalement une ou plusieurs machines.'],
-    ['pare_feu_simple', 'Pare-feu simple', 'Autorise ou bloque des protocoles et ports ciblés.'],
-    ['limitation_debit', 'Limitation de débit', 'Limite le débit entrant ou sortant.'],
-  ] as const;
-  for (const [code, nom, description] of templates) await sequelize.query(
-    'INSERT IGNORE INTO modeles_politiques (id,code,nom,description,schema_parametres,actif) VALUES (:id,:code,:name,:description,JSON_OBJECT(),TRUE)',
-    { replacements: { id: randomUUID(), code, name: nom, description } },
-  );
+  // Le catalogue des modèles est inséré par la migration 005.
 }
 
 try {

@@ -23,9 +23,17 @@
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm test",
     "format": "prettier --write .",
-    "test:int": "vitest run --config vitest.int.config.ts"
+    "test:int": "vitest run --config vitest.int.config.ts",
+    "test:lab": "bash scripts/lab/real-lab.sh test",
+    "lab:up": "bash scripts/lab/real-lab.sh up",
+    "lab:down": "bash scripts/lab/real-lab.sh down",
+    "contract:real": "tsx services/simulator/src/contract-check.ts",
+    "bootstrap:real": "tsx apps/api/src/bootstrap-real.ts",
+    "demo": "tsx scripts/demo.ts",
+    "package:deb": "bash packaging/build-deb.sh"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.0",
     "@types/node": "24.10.0",
     "@typescript-eslint/parser": "8.72.2",

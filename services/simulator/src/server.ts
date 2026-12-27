@@ -1,10 +1,11 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { createState, addFault, nextPort, listLinks, type SimulatorState } from './state.js';
+import { createState, addFault, nextPort, listLinks, deleteFlow, type SimulatorState } from './state.js';
 import { evaluatePath, type NetworkModel } from '@sdn/netmodel';
 import type { ObservedFlow } from '@sdn/shared';
 
 const app = express();
 const state = createState();
+const portCounters = new Map<string, { rx: number; tx: number; at: number }>();
 const token = process.env.ADAPTER_TOKEN ?? 'replace-this-development-token';
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb', strict: true }));
@@ -51,26 +52,49 @@ app.put('/controller/switches/:dpid/flows/:cookie', (req, res) => {
   if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' });
   const body = req.body as Partial<ObservedFlow>;
   if (typeof body.priority !== 'number' || !body.match || !Array.isArray(body.actions)) return res.status(422).json({ code: 'INVALID_FLOW' });
+  const knownFields = new Set(['in_port', 'eth_src', 'eth_dst', 'eth_type', 'vlan_vid', 'ip_proto', 'ipv4_src', 'ipv4_dst', 'tcp_src', 'tcp_dst', 'udp_src', 'udp_dst']);
+  if (Object.keys(body.match).some((key) => !knownFields.has(key))) return res.status(422).json({ code: 'INVALID_MATCH_FIELD' });
   const cookie = String(req.params.cookie); const next: ObservedFlow = { cookie, table_id: Number(body.table_id ?? 0), priority: body.priority, match: body.match, actions: body.actions, packet_count: 0, byte_count: 0, duration_sec: 0 };
   state.flows.get(bridge.name)?.set(cookie, next); res.json({ status: 'ok' });
 });
-app.delete('/controller/switches/:dpid/flows/:cookie', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (bridge) state.flows.get(bridge.name)?.delete(String(req.params.cookie)); res.status(204).end(); });
+app.delete('/controller/switches/:dpid/flows/:cookie', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (bridge) deleteFlow(state.flows.get(bridge.name), String(req.params.cookie)); res.status(204).end(); });
 app.put('/controller/switches/:dpid/meters/:meterId', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' }); state.meters.get(bridge.name)?.set(Number(req.params.meterId), { rate_kbps: Number(req.body.rate_kbps), burst_kb: Number(req.body.burst_kb) }); res.json({ status: 'ok' }); });
 app.delete('/controller/switches/:dpid/meters/:meterId', (req, res) => { const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid); if (bridge) state.meters.get(bridge.name)?.delete(Number(req.params.meterId)); res.status(204).end(); });
 app.get('/controller/switches/:dpid/stats/ports', (req, res) => {
   const bridge = [...state.bridges.values()].find((item) => item.dpid === req.params.dpid);
   if (!bridge?.connected) return res.status(404).json({ code: 'SWITCH_NOT_CONNECTED' });
-  res.json(bridge.ports.map((port) => ({ port_no: port.port_no, rx_packets: 2000, tx_packets: 1900, rx_bytes: 400000 + state.serial * 512, tx_bytes: 380000 + state.serial * 448, rx_dropped: 0, tx_dropped: 0, rx_errors: 0, tx_errors: 0, collected_at: new Date().toISOString() })));
+  // Trafic simulé : les compteurs s'accumulent au fil du temps à un débit propre à chaque port ; un port coupé n'avance plus.
+  const now = Date.now();
+  res.json(bridge.ports.map((port) => {
+    const key = `${bridge.name}:${port.name}`; const counter = portCounters.get(key) ?? { rx: 0, tx: 0, at: now };
+    if (port.state !== 'down') { const rate = 20_000 + (port.port_no % 7) * 15_000; const elapsed = (now - counter.at) / 1000; counter.rx += rate * 1.05 * elapsed; counter.tx += rate * 0.95 * elapsed; }
+    counter.at = now; portCounters.set(key, counter);
+    const rx = Math.round(counter.rx); const tx = Math.round(counter.tx);
+    return { port_no: port.port_no, rx_packets: Math.round(rx / 500), tx_packets: Math.round(tx / 500), rx_bytes: rx, tx_bytes: tx, rx_dropped: 0, tx_dropped: 0, rx_errors: 0, tx_errors: 0, collected_at: new Date(now).toISOString() };
+  }));
 });
 
 app.get('/infra/health', (_req, res) => res.json({ status: 'ok', version: '0.1.0', mode: 'simulated', libvirt: false, ovs: false }));
 app.get('/infra/inspect', (_req, res) => res.json({ bridges: [...state.bridges.values()].map(({ name, dpid, controller, fail_mode, protocols, ports }) => ({ name, dpid, controller, fail_mode, protocols, ports })), vms: [...state.vms.values()].map((vm) => ({ id: vm.id, name: vm.name, state: vm.state, mac: vm.mac, bridge: vm.bridge, port: vm.port, vcpu: vm.vcpu, memoire_mo: vm.memoire_mo })), collected_at: new Date().toISOString() }));
 app.put('/infra/bridges/:name', (req, res) => {
   const name = String(req.params.name); let bridge = state.bridges.get(name);
-  if (!bridge) { bridge = { id: crypto.randomUUID(), name, dpid: `000000000000${state.bridges.size.toString(16).padStart(4, '0')}`, controller: String(req.body.controller_target ?? 'tcp:127.0.0.1:6653'), fail_mode: String(req.body.fail_mode ?? 'secure'), protocols: [String(req.body.protocols ?? 'OpenFlow13')], ports: [], connected: false, connected_at: null }; state.bridges.set(name, bridge); state.flows.set(name, new Map()); state.meters.set(name, new Map()); setTimeout(() => { if (bridge) { bridge.connected = true; bridge.connected_at = new Date().toISOString(); } }, 300); }
+  if (!bridge) { bridge = { id: crypto.randomUUID(), name, dpid: typeof req.body.dpid === 'string' && /^[0-9a-f]{16}$/.test(req.body.dpid) ? req.body.dpid : `000000000000${state.bridges.size.toString(16).padStart(4, '0')}`, controller: String(req.body.controller_target ?? 'tcp:127.0.0.1:6653'), fail_mode: String(req.body.fail_mode ?? 'secure'), protocols: [String(req.body.protocols ?? 'OpenFlow13')], ports: [], connected: false, connected_at: null }; state.bridges.set(name, bridge); state.flows.set(name, new Map()); state.meters.set(name, new Map()); setTimeout(() => { if (bridge) { bridge.connected = true; bridge.connected_at = new Date().toISOString(); } }, 300); }
   res.json({ status: 'accepted' });
 });
 app.delete('/infra/bridges/:name', (req, res) => { state.bridges.delete(String(req.params.name)); state.flows.delete(String(req.params.name)); state.meters.delete(String(req.params.name)); res.status(204).end(); });
+app.put('/infra/links/:name', (req, res) => {
+  const body = req.body as { bridge_a?: string; port_a?: string; bridge_b?: string; port_b?: string };
+  const a = state.bridges.get(String(body.bridge_a ?? '')); const b = state.bridges.get(String(body.bridge_b ?? ''));
+  if (!a || !b || !body.port_a || !body.port_b || a === b) return res.status(404).json({ code: 'BRIDGE_NOT_FOUND' });
+  if (!a.ports.some((port) => port.name === body.port_a)) a.ports.push({ port_no: nextPort(state, a.name), name: body.port_a, mac: `02:00:00:00:${a.dpid.slice(-2)}:${String(a.ports.length + 1).padStart(2, '0')}`, state: 'up', type: 'patch', peer: body.port_b });
+  if (!b.ports.some((port) => port.name === body.port_b)) b.ports.push({ port_no: nextPort(state, b.name), name: body.port_b, mac: `02:00:00:00:${b.dpid.slice(-2)}:${String(b.ports.length + 1).padStart(2, '0')}`, state: 'up', type: 'patch', peer: body.port_a });
+  res.json({ status: 'accepted' });
+});
+app.delete('/infra/links/:name', (req, res) => {
+  const portA = String(req.query.port_a ?? ''); const portB = String(req.query.port_b ?? '');
+  for (const bridge of state.bridges.values()) bridge.ports = bridge.ports.filter((port) => port.name !== portA && port.name !== portB);
+  res.status(204).end();
+});
 app.put('/infra/vms/:name', (req, res) => {
   const name = String(req.params.name); const body = req.body as Record<string, unknown>; const bridge = String(body.bridge ?? '');
   if (!state.bridges.has(bridge)) return res.status(404).json({ code: 'BRIDGE_NOT_FOUND' });

@@ -17,20 +17,15 @@ type OperationRow = {
   etat_precedent: Record<string, unknown> | string | null; etapes: Array<Record<string, unknown>> | string;
   statut: string; auteur_id: string; auteur_email?: string; operation_parente_id: string | null;
 };
-type MachineRow = { id: string; hote_id: string; switch_id: string | null; nom: string; etat: string; vcpu: number; memoire_mo: number; disque_go: number; image: string; adresse_mac: string; adresse_ip: string | null; port_ovs: string | null; dpid: string | null; switch_nom: string | null };
-type FlowRow = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: Record<string, unknown> | string; actions: Array<Record<string, unknown>> | string; etat: string; statut_sync: string };
-type SimInspect = { vms: Array<{ id: string; name: string; state: string; bridge: string | null; mac: string; vcpu: number; memoire_mo: number }> };
+import { inverseOf, type Virtual } from './rollback-inverse.js';
+import { isRollbackable, loadOp, markRolledBack, type OpRow } from './rollback.js';
+import { deleteMeters, metersOf, putMeters, removeInstanceOnController, restoreInstanceOnController, verifyInstanceRemoved } from './policies-ops.js';
+import { applyFlowOperation, compensateFlowOperation, isFlowType, lockTargetsFlow, validateFlow, verifyFlowOperation } from './flows-ops.js';
+import { applyTopology, compensateTopology, isTopologyType, linkById, lockTargetsTopology, putBridge, putLink, switchById, validateTopology, verifyTopology } from './topology-ops.js';
+import { RefusedError, jsonObject, rows, machineById, inspect, waitForVm, putMachine, applyFlow, deleteFlowSafe, type FlowRow, type MachineRow } from './infra-helpers.js';
 const lockStore = await import('ioredis').then(({ Redis }) => new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 }));
 const activeOperationStatuses: readonly string[] = ACTIVE_STATUSES;
-class RefusedError extends Error {}
 
-function jsonObject<T>(value: T | string | null): T | null {
-  if (value === null) return null;
-  return typeof value === 'string' ? JSON.parse(value) as T : value;
-}
-async function rows<T extends object>(sql: string, replacements: Record<string, unknown>): Promise<T[]> {
-  return sequelize.query<T>(sql, { replacements, type: QueryTypes.SELECT });
-}
 async function operation(id: string): Promise<OperationRow> {
   const found = await rows<OperationRow>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id });
   if (!found[0]) throw new Error('OPERATION_NOT_FOUND');
@@ -56,37 +51,6 @@ async function saveOperation(item: OperationRow, status: OperationStatus, step?:
   if (status === 'appliquee') await publishSdnEvent({ type: 'topology.changed', minimum_role: 'observateur', data: { version: Date.now(), changes: [{ type: item.cible_type, id: item.cible_id, op: item.type }] } });
   item.statut = status;
   item.etapes = steps;
-}
-async function machineById(id: string): Promise<MachineRow> {
-  const found = await rows<MachineRow>(
-    `SELECT m.*, s.dpid, s.nom AS switch_nom FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.id=:id AND m.supprime_le IS NULL LIMIT 1`, { id },
-  );
-  if (!found[0]) throw new Error('MACHINE_NOT_FOUND');
-  return found[0];
-}
-async function inspect(): Promise<SimInspect> { return infraClient.request<SimInspect>('/inspect'); }
-async function waitForVm(id: string, expected: 'running' | 'shutoff' | 'absent'): Promise<void> {
-  for (let attempt = 0; attempt < 18; attempt += 1) {
-    const current = await inspect();
-    const vm = current.vms.find((candidate) => candidate.id === id);
-    if ((expected === 'absent' && !vm) || (expected !== 'absent' && vm?.state === expected)) return;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  throw new Error(`VERIFICATION_FAILED:${expected}`);
-}
-async function putMachine(machine: MachineRow): Promise<void> {
-  if (!machine.switch_nom) throw new Error('SWITCH_REQUIRED');
-  await infraClient.request(`/vms/${encodeURIComponent(machine.nom)}`, { method: 'PUT', body: JSON.stringify({ id: machine.id, bridge: machine.switch_nom, mac: machine.adresse_mac, ip: machine.adresse_ip, vcpu: machine.vcpu, memoire_mo: machine.memoire_mo, disque_go: machine.disque_go, image: machine.image, port_name: machine.port_ovs ?? `v-${machine.nom}` }) });
-}
-
-async function applyFlow(flow: FlowRow): Promise<void> {
-  const rule = { id: String(flow.id), switch_id: flow.switch_id, nom: flow.nom, priorite: flow.priorite, table_id: flow.table_id, criteres: jsonObject(flow.criteres) ?? {}, actions: jsonObject(flow.actions) ?? [] };
-  const [switchRow] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
-  if (!switchRow) throw new Error('SWITCH_NOT_FOUND');
-  await controllerClient.request(`/switches/${switchRow.dpid}/flows/${cookieForRule(flow.id)}`, { method: 'PUT', body: JSON.stringify({ table_id: flow.table_id, priority: flow.priorite, match: rule.criteres, actions: rule.actions }) });
-  const observed = await controllerClient.request<Array<{ cookie: string }>>(`/switches/${switchRow.dpid}/flows`);
-  if (!observed.some((candidate) => candidate.cookie.toLowerCase() === cookieForRule(flow.id).toLowerCase())) throw new Error('VERIFICATION_FAILED:flow_missing');
-  await sequelize.query("UPDATE regles_flux SET etat='applique', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
 }
 
 async function applyMachine(item: OperationRow, params: Record<string, unknown>): Promise<void> {
@@ -124,19 +88,18 @@ async function compensateMachine(item: OperationRow): Promise<boolean> {
   return true;
 }
 
-async function deleteFlowSafe(flow: FlowRow): Promise<void> {
-  const [sw] = await rows<{ dpid: string }>('SELECT dpid FROM switches WHERE id=:id', { id: flow.switch_id });
-  if (sw) await controllerClient.request(`/switches/${sw.dpid}/flows/${cookieForRule(flow.id)}`, { method: 'DELETE' }).catch((error: unknown) => { if (!(error instanceof Error && error.message === 'ADAPTER_404')) throw error; });
-  await sequelize.query("UPDATE regles_flux SET etat='supprime', statut_sync='applique', modifie_le=NOW(3) WHERE id=:id", { replacements: { id: flow.id } });
-}
 async function policyFlows(params: Record<string, unknown>): Promise<FlowRow[]> {
   return rows<FlowRow>("SELECT * FROM regles_flux WHERE instance_politique_id=:instance AND etat<>'supprime' ORDER BY id", { instance: String(params.instance_id) });
 }
 async function applyPolicy(params: Record<string, unknown>): Promise<void> {
+  await putMeters(metersOf(params));
   for (const flow of await policyFlows(params)) await applyFlow(flow);
 }
 async function verifyPolicy(params: Record<string, unknown>): Promise<void> {
   const machineIds = Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : [];
+  if (params.code !== 'isolation') return; // pare-feu et débit : la présence des flux est vérifiée à l'application
+  // Mode réel : aucune sonde de trafic n'existe encore ; la présence de chaque flux est déjà vérifiée à l'application (applyFlow).
+  if (config.INFRA_MODE !== 'simulated') return;
   const allMachines = await rows<{ id: string }>('SELECT id FROM machines WHERE supprime_le IS NULL', {});
   for (const selected of machineIds) for (const other of allMachines.map((machine) => machine.id)) {
     if (selected === other) continue;
@@ -150,23 +113,55 @@ async function verifyPolicy(params: Record<string, unknown>): Promise<void> {
 }
 async function compensatePolicy(params: Record<string, unknown>): Promise<boolean> {
   for (const flow of (await policyFlows(params)).reverse()) await deleteFlowSafe(flow);
+  await deleteMeters(metersOf(params));
   return true;
 }
 
-async function processRollback(item: OperationRow, params: Record<string, unknown>): Promise<void> {
-  const original = await operation(String(params.operation_id));
-  const originalParams = jsonObject(original.parametres) ?? {};
-  if (original.type === 'appliquer_modele') {
-    const flows = await rows<FlowRow>("SELECT * FROM regles_flux WHERE instance_politique_id=:instance AND etat<>'supprime' ORDER BY id DESC", { instance: String(originalParams.instance_id) });
-    for (const flow of flows) await deleteFlowSafe(flow);
-    await sequelize.query('UPDATE operations SET annulee_par_id=:rollback WHERE id=:original', { replacements: { rollback: item.id, original: original.id } });
-    return;
+/** Retour arrière (CU7) : chaque étape (dépendantes d'abord) est validée, appliquée puis vérifiée comme une opération ordinaire. */
+const stepIds = (params: Record<string, unknown>): string[] => (Array.isArray(params.steps) ? params.steps.map(String) : [String(params.operation_id)]);
+const asRow = (virtual: Virtual, original: OpRow, item: OperationRow): OperationRow => ({ id: original.id, type: virtual.type, cible_type: virtual.cible_type, cible_id: virtual.cible_id, parametres: virtual.parametres, etat_precedent: null, etapes: [], statut: 'application', auteur_id: item.auteur_id, operation_parente_id: item.id });
+async function validateRollback(params: Record<string, unknown>): Promise<void> {
+  for (const id of stepIds(params)) {
+    const original = await loadOp(id); if (!original) throw new RefusedError('OPERATION_NOT_FOUND');
+    if (!isRollbackable(original.type)) throw new RefusedError('OPERATION_NOT_ROLLBACKABLE');
+    if (original.statut !== 'appliquee') throw new RefusedError('OPERATION_NOT_APPLIED');
+    if (original.annulee_par_id) throw new RefusedError('ALREADY_ROLLED_BACK');
   }
-  throw new Error('OPERATION_NOT_ROLLBACKABLE');
+}
+async function rollbackLockKeys(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {
+  const keys = new Set<string>();
+  for (const id of stepIds(params)) {
+    const original = await loadOp(id); if (!original) continue;
+    const { virtual } = await inverseOf(original).catch(() => ({ virtual: undefined }));
+    if (virtual) for (const key of await lockKeysFor(asRow(virtual, original, item), virtual.parametres)) keys.add(key);
+  }
+  return [...keys];
+}
+async function processRollback(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  for (const id of stepIds(params)) {
+    const original = await loadOp(id);
+    if (!original || original.statut !== 'appliquee' || original.annulee_par_id) throw new Error(`ROLLBACK_FAILED:${id}:operation_modifiee`);
+    const { virtual, prepare } = await inverseOf(original); const row = asRow(virtual, original, item);
+    let undo: (() => Promise<void>) | undefined;
+    try { undo = await prepare?.(); await validate(row, virtual.parametres); }
+    catch (error) { await undo?.(); throw new Error(`ROLLBACK_FAILED:${original.type}:${message(error)}`); }
+    try { await apply(row, virtual.parametres); await verify(row, virtual.parametres); }
+    catch (error) {
+      await compensate(row, virtual.parametres).catch(() => undefined); await undo?.();
+      throw new Error(`ROLLBACK_FAILED:${original.type}:${message(error)}`);
+    }
+    await markRolledBack(original.id, item.id);
+    await appendAudit({ authorId: item.auteur_id, authorEmail: item.auteur_email ?? 'systeme@sdn.local', action: 'operation.annulee', targetType: original.cible_type, targetId: original.cible_id, operationId: item.id, before: { operation: original.id, type: original.type }, after: { statut: 'annulee' } });
+  }
 }
 
+/** Ordre de réparation : les ponts avant les liens, les liens avant les machines, les règles en dernier (elles dépendent des ponts). */
+const REPAIR_ORDER: Record<DriftItem['type'], number> = { switch: 0, link: 1, machine: 2, flow: 3 };
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 async function repairDrift(item: DriftItem): Promise<void> {
   if (!item.corrigeable) return;
+  if (item.type === 'switch') { await putBridge(await switchById(item.id)); await sleep(300); return; }
+  if (item.type === 'link') { await putLink(await linkById(item.id)); return; }
   if (item.type === 'machine') {
     const machine = await machineById(item.id);
     const observed = (await inspect()).vms.find((vm) => vm.id === machine.id || vm.name === machine.nom);
@@ -202,46 +197,65 @@ async function processReconciliation(params: Record<string, unknown>): Promise<v
   const report = await readReport(params.report_id);
   if (!report) throw new Error('RECONCILIATION_REPORT_EXPIRED');
   const onlyFlows = params.only_flows === true;
-  const actionable = report.ecarts.filter((item) => item.corrigeable && item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')));
-  for (const drift of actionable) await repairDrift(drift);
-  const after = await runReconciliation();
-  const remaining = onlyFlows ? after.ecarts.filter((item) => item.type === 'flow' && item.kind !== 'NON_GERE' && item.kind !== 'SUPPLEMENTAIRE').length : after.total;
-  if (remaining) throw new Error(`RECONCILIATION_INCOMPLETE:${remaining}`);
+  const targets = Array.isArray(params.cibles) ? new Set((params.cibles as Array<{ type: string; id: string }>).map((item) => `${item.type}:${item.id}`)) : null;
+  const wanted = (item: DriftItem): boolean => item.corrigeable && item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')) && (!targets || targets.has(`${item.type}:${item.id}`));
+  // Plusieurs passes : recréer un pont efface ses règles, qui ne sont détectées qu'à la comparaison suivante.
+  let current = report;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const actionable = current.ecarts.filter(wanted).sort((a, b) => REPAIR_ORDER[a.type] - REPAIR_ORDER[b.type]);
+    if (!actionable.length) break;
+    for (const drift of actionable) await repairDrift(drift);
+    current = await runReconciliation();
+    if (targets) break;
+  }
+  const remainingItems = current.ecarts.filter((item) => item.kind !== 'NON_GERE' && (!onlyFlows || (item.type === 'flow' && item.kind !== 'SUPPLEMENTAIRE')) && (!targets || targets.has(`${item.type}:${item.id}`)));
+  if (remainingItems.length) throw new Error(`RECONCILIATION_INCOMPLETE:${remainingItems.length}:${remainingItems.slice(0, 3).map((item) => `${item.type}/${item.kind}`).join(',')}`);
 }
 
-function lockKeysFor(item: OperationRow, params: Record<string, unknown>): string[] {
-  if (item.type === 'appliquer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
+async function lockKeysFor(item: OperationRow, params: Record<string, unknown>): Promise<string[]> {
+  if (isTopologyType(item.type)) return (await lockTargetsTopology(item)).map(([type, id]) => lockKey(type, id));
+  if (isFlowType(item.type)) return (await lockTargetsFlow(item)).map(([type, id]) => lockKey(type, id));
+  if (item.type === 'appliquer_modele' || item.type === 'retirer_modele') return (Array.isArray(params.machine_ids) ? params.machine_ids.map(String) : []).map((id) => lockKey('machines', id));
   if (item.type === 'reconcilier') return [lockKey('hotes', item.cible_id)];
+  if (item.type === 'annuler') return rollbackLockKeys(item, params);
   return [lockKey(item.cible_type, item.cible_id)];
 }
 /** Validation (RG3, avant application) : toute cause de refus lève RefusedError. */
 async function validate(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (isTopologyType(item.type)) return validateTopology(item);
+  if (isFlowType(item.type)) return validateFlow(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) {
     if (!(await machineById(item.cible_id).catch(() => null))) throw new RefusedError('MACHINE_NOT_FOUND');
-  } else if (item.type === 'appliquer_modele') {
+  } else if (item.type === 'appliquer_modele' || item.type === 'retirer_modele') {
     if (!(await policyFlows(params)).length) throw new RefusedError('POLICY_EMPTY');
   } else if (item.type === 'annuler') {
-    const original = await operation(String(params.operation_id)).catch(() => null);
-    if (!original) throw new RefusedError('OPERATION_NOT_FOUND');
-    if (original.statut !== 'appliquee') throw new RefusedError('OPERATION_NOT_ROLLBACKABLE');
-    if (original.type !== 'appliquer_modele') throw new RefusedError('OPERATION_NOT_ROLLBACKABLE');
+    await validateRollback(params);
   } else if (item.type === 'reconcilier') {
     if (typeof params.report_id !== 'string' || !(await readReport(params.report_id))) throw new RefusedError('RECONCILIATION_REPORT_EXPIRED');
   } else throw new RefusedError(`UNSUPPORTED_OPERATION:${item.type}`);
 }
 async function apply(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (isTopologyType(item.type)) return applyTopology(item);
+  if (isFlowType(item.type)) return applyFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return applyMachine(item, params);
   if (item.type === 'appliquer_modele') return applyPolicy(params);
+  if (item.type === 'retirer_modele') return removeInstanceOnController(params);
   if (item.type === 'annuler') return processRollback(item, params);
   return processReconciliation(params);
 }
 async function verify(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (isTopologyType(item.type)) return verifyTopology(item);
+  if (isFlowType(item.type)) return verifyFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return verifyMachine(item, params);
   if (item.type === 'appliquer_modele') return verifyPolicy(params);
+  if (item.type === 'retirer_modele') return verifyInstanceRemoved(params);
 }
 async function compensate(item: OperationRow, params: Record<string, unknown>): Promise<boolean> {
+  if (isTopologyType(item.type)) return compensateTopology(item);
+  if (isFlowType(item.type)) return compensateFlowOperation(item);
   if (['creer_machine', 'demarrer_machine', 'arreter_machine'].includes(item.type)) return compensateMachine(item);
   if (item.type === 'appliquer_modele') return compensatePolicy(params);
+  if (item.type === 'retirer_modele') { await restoreInstanceOnController(params); return true; }
   return false; // annuler, reconcilier : rien à rétablir automatiquement
 }
 const message = (error: unknown): string => error instanceof Error ? error.message : 'Erreur inconnue.';
@@ -256,7 +270,13 @@ async function rollbackPhase(item: OperationRow, params: Record<string, unknown>
   }
 }
 
-async function runOperation(job: Job<OperationJob>): Promise<void> {
+/** Un modèle refusé ou en échec ne laisse pas de brouillons orphelins : seules les règles jamais appliquées sont écartées. */
+async function discardDrafts(item: OperationRow, params: Record<string, unknown>): Promise<void> {
+  if (item.type !== 'appliquer_modele' || typeof params.instance_id !== 'string') return;
+  await sequelize.query("UPDATE regles_flux SET etat='supprime', modifie_le=NOW(3) WHERE instance_politique_id=:id AND etat='brouillon'", { replacements: { id: params.instance_id } });
+}
+
+async function runOperationUnsafe(job: Job<OperationJob>): Promise<void> {
   const item = await operation(job.data.operationId);
   if (item.statut !== 'en_attente') return; // déjà traitée (relance de la file)
   const params = jsonObject(item.parametres) ?? {};
@@ -264,12 +284,13 @@ async function runOperation(job: Job<OperationJob>): Promise<void> {
   try {
     await saveOperation(item, 'validation', { nom: 'validation', statut: 'en_cours' });
     try {
-      lock = await acquireLocks(lockStore, lockKeysFor(item, params), { ttlMs: config.OPERATION_LOCK_TTL_MS, waitMs: config.OPERATION_LOCK_WAIT_MS });
+      lock = await acquireLocks(lockStore, await lockKeysFor(item, params), { ttlMs: config.OPERATION_LOCK_TTL_MS, waitMs: config.OPERATION_LOCK_WAIT_MS });
       await validate(item, params);
     } catch (error) {
       // RG8 : élément verrouillé → refus explicite ; l'opération ne reste jamais « en attente ».
       const detail = error instanceof TargetBusyError ? 'TARGET_BUSY' : message(error);
       await saveOperation(item, 'refusee', { nom: 'validation', statut: 'refus', duree_ms: Date.now() - began }, detail);
+      await discardDrafts(item, params);
       return;
     }
     await saveOperation(item, 'application', { nom: 'application', statut: 'en_cours' });
@@ -279,14 +300,23 @@ async function runOperation(job: Job<OperationJob>): Promise<void> {
       await saveOperation(item, 'verification', { nom: 'verification', statut: 'en_cours' });
       await verify(item, params);
       lock.assertHeld();
-    } catch (error) { await rollbackPhase(item, params, error); return; }
+    } catch (error) { await rollbackPhase(item, params, error); await discardDrafts(item, params); return; }
     await saveOperation(item, 'appliquee', { nom: 'terminee', statut: 'ok', duree_ms: Date.now() - began });
   } finally { await lock?.release(); }
 }
 
+/** Filet de sécurité : une exception inattendue ne doit jamais laisser une opération bloquée dans un état actif. */
+async function runOperation(job: Job<OperationJob>): Promise<void> {
+  try { await runOperationUnsafe(job); }
+  catch (error) {
+    await sequelize.query("UPDATE operations SET statut='echec', erreur=:error, fin=NOW(3), modifie_le=NOW(3) WHERE id=:id AND statut NOT IN ('appliquee','refusee','annulee','echec')",
+      { replacements: { id: job.data.operationId, error: JSON.stringify({ detail: `ERREUR_INTERNE:${message(error)}`.slice(0, 300) }) } }).catch(() => undefined);
+    throw error;
+  }
+}
 const worker = new Worker<OperationJob>('sdn-operations', runOperation, { connection: queueConnection, concurrency: 4, lockDuration: 60_000 });
 worker.on('ready', () => process.stdout.write('Worker SDN prêt ; file des opérations active.\n'));
-worker.on('failed', (job, error) => process.stderr.write(`operation=${job?.data.operationId ?? 'unknown'} worker_error=${error.name}\n`));
+worker.on('failed', (job, error) => process.stderr.write(`operation=${job?.data.operationId ?? 'unknown'} worker_error=${error.name}:${error.message.slice(0, 200)}\n`));
 
 let reconciliationBusy = false;
 async function enqueueSystemReconciliation(reportId: string, hostId: string, params: Record<string, unknown>): Promise<void> {
@@ -348,5 +378,7 @@ void reconcileOnSchedule();
 void watchControllerRestart();
 
 async function shutdown(): Promise<void> { clearInterval(reconcileTimer); clearInterval(controllerWatchTimer); await worker.close(); await operationsQueue.close(); await lockStore.quit(); await closeEventPublisher(); await sequelize.close(); }
-process.once('SIGTERM', () => { void shutdown(); });
-process.once('SIGINT', () => { void shutdown(); });
+// Arrêt propre puis sortie explicite : un minuteur ou une connexion résiduelle ne doit pas laisser un worker orphelin.
+const stop = (): void => { setTimeout(() => process.exit(1), 10_000).unref(); void shutdown().then(() => process.exit(0), () => process.exit(1)); };
+process.once('SIGTERM', stop);
+process.once('SIGINT', stop);

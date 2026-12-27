@@ -79,15 +79,15 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   }, { timeout: 25_000, intervals: [500, 1000, 2000] }).toBe(false);
 
   const topology = await requestJson(await page.request.get('/api/v1/topology'));
-  expect(topology.switches).toHaveLength(3);
+  expect(['s1', 's2', 's3'].every((nom) => topology.switches.some((item) => item.nom === nom))).toBe(true);
   expect(topology.machines.length).toBeGreaterThanOrEqual(6);
   let machineIndex = 7;
   while (topology.machines.some((machine) => machine.nom === `vm${machineIndex}`)) machineIndex += 1;
   const createdVmName = `vm${machineIndex}`;
 
-  await page.getByRole('button', { name: /Machines/ }).click();
+  await page.locator('nav').getByRole('button', { name: /Machines/ }).click();
   await page.getByLabel('Nom', { exact: true }).fill(createdVmName);
-  await page.locator('#machine-creation select').selectOption(topology.switches[0].id);
+  await page.locator('#machine-creation select').selectOption(topology.switches.find((item) => item.nom === 's1').id);
   await page.getByRole('button', { name: 'Créer la machine' }).click();
 
   let created;
@@ -142,6 +142,10 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
 
   await page.getByRole('button', { name: /Opérations/ }).click();
   await page.getByRole('row').filter({ hasText: appliedPolicy.id.slice(0, 8) }).getByRole('button', { name: 'Annuler' }).click();
+  await expect(page.getByRole('heading', { name: 'Annuler cette opération' })).toBeVisible();
+  const cascadeBox = page.getByLabel('Je confirme l’annulation en cascade');
+  if (await cascadeBox.isVisible()) await cascadeBox.check();
+  await page.getByRole('button', { name: 'Confirmer l’annulation' }).click();
   let rollback;
   await expect.poll(async () => {
     const result = await requestJson(await page.request.get('/api/v1/operations'));
@@ -195,7 +199,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     const report = await requestJson(await page.request.get('/api/v1/reconciliation'));
     expect(report.rapport.total).toBeGreaterThan(0);
     expect(report.rapport.ecarts.some((item) => item.type === 'machine' && item.cible_id === created.id)).toBe(true);
-    await page.getByRole('button', { name: 'Corriger les écarts' }).click();
+    await page.getByRole('button', { name: 'Corriger tous les écarts' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Correction mise en file' })).toBeVisible();
     let reconciliationOperation;
     await expect.poll(async () => {
@@ -221,7 +225,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     expect(removeCrash.status()).toBe(204);
   }
 
-  await page.getByRole('button', { name: /Journal d’audit/ }).click();
+  await page.locator('nav').getByRole('button', { name: /Journal/ }).click();
   await page.getByRole('button', { name: 'Vérifier la chaîne' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Chaîne valide' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('isolation-audit.png'), fullPage: true });

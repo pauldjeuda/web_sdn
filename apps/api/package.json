@@ -8,7 +8,9 @@
     "build": "tsc -b",
     "start": "node dist/server.js",
     "worker": "node dist/worker.js",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "migrate:prod": "node dist/migrate.js",
+    "bootstrap:prod": "node dist/bootstrap-real.js"
   },
   "dependencies": {
     "@sdn/netmodel": "0.1.0",
@@ -19,7 +21,7 @@
     "helmet": "8.1.0",
     "ioredis": "5.8.2",
     "jsonwebtoken": "9.0.2",
-    "mysql2": "3.24.6",
+    "mysql2": "3.27.0",
     "sequelize": "6.37.8",
     "umzug": "3.8.2",
     "ws": "8.23.3",

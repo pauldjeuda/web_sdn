@@ -42,3 +42,51 @@ Voir [`phases/01.md`](phases/01.md). Registre de routes et matrice rôle × rout
 ## 17 décembre 2026 — Phase 2 (alignement sur le cahier)
 
 Voir [`phases/02.md`](phases/02.md). Machine d'états des opérations, verrous Redis sûrs, Idempotency-Key uniforme, alertes persistantes, rétention 24 h, routes du cahier avec alias, contrat OpenAPI généré. 62 tests d'intégration, 26 tests unitaires et e2e verts sur pile native.
+
+## 17 décembre 2026 — Phase 3 (topologie CU4)
+
+Voir [`phases/03.md`](phases/03.md). CRUD switchs/liens/machines avec compensation, allocation IP/MAC sans collision, carte React Flow, console (factice en simulé, ticket + pont WS pour le réel). 74 tests d'intégration, 44 unitaires et 2 scénarios e2e verts sur pile native.
+
+## 17 décembre 2026 — Phase 4 (règles de circulation CU5)
+
+Voir [`phases/04.md`](phases/04.md). CRUD des règles, aperçu d'impact, conflits et avertissements à acquitter, application/retrait par opération avec compensation, formulaire guidé. 87 tests d'intégration, 44 unitaires et 3 scénarios e2e verts sur pile native.
+
+## 17 décembre 2026 — Phase 5 (modèles de politiques CU6)
+
+Voir [`phases/05.md`](phases/05.md). Catalogue en base, isolation (totale/groupe inter-switchs), pare-feu simple, limitation de débit (meters), retrait et retour arrière, interface à onglets. 98 tests d’intégration, 50 unitaires, 4 e2e verts. Plusieurs défauts de fond corrigés (groupe inter-switchs, sonde TCP, état des switchs, brouillons orphelins).
+
+## 18 décembre 2026 — Phase 6 (retour arrière CU7)
+
+Voir [`phases/06.md`](phases/06.md). Annulation de tous les types d'opérations par opération inverse, aperçu, cascade confirmée, vérification. 109 tests d'intégration, 50 unitaires, 5 e2e verts.
+
+## 18 décembre 2026 — Phase 7 (supervision CU2/CU3)
+
+Voir [`phases/07.md`](phases/07.md). Topologie poussée en direct, débits par port et par lien, suppression de toutes les données factices de l'interface. 115 tests d'intégration, 53 unitaires, 6 e2e verts.
+
+## 21 décembre 2026 — Phase 8 (comptes et journal CU9)
+
+Voir [`phases/08.md`](phases/08.md). Suppression de compte, dernier administrateur protégé, mot de passe initial à usage unique, réinitialisation, journal filtrable, export CSV/JSON signé, tests de falsification, connexions réussies exclues de la limitation. 127 tests d'intégration, 63 unitaires, 7 e2e verts.
+
+## 21 décembre 2026 — Phase 9 (réconciliation complète CU8)
+
+Voir [`phases/09.md`](phases/09.md). Réparation des switchs, liens, machines et flux, éléments non gérés jamais modifiés, correction ciblée, réapplication d’une règle, historique, nouvelles pannes du simulateur. 136 tests d’intégration, 63 unitaires, 8 e2e verts.
+
+## 21 décembre 2026 — Phase 10 (mode réel)
+
+Voir [`phases/10.md`](phases/10.md). Agent et contrôleur os-ken réécrits, mTLS, scripts d'installation et unités systemd, laboratoire avec un vrai Open vSwitch (espace utilisateur) : 7 scénarios réels verts. libvirt/KVM et datapath noyau restent **NON VALIDÉS EN ENVIRONNEMENT RÉEL**.
+
+## 21 décembre 2026 — Phase 11 (qualité)
+
+Voir [`phases/11.md`](phases/11.md). Alias de routes supprimés, accessibilité WCAG 2.1 AA vérifiée par axe, tests de performance, campagnes rejouables, tests e2e stabilisés, audit des dépendances en CI. 138 tests d’intégration, 69 unitaires, 9 e2e verts.
+
+## 21 décembre 2026 — Phase 12 (livrables finaux)
+
+Voir [`phases/12.md`](phases/12.md). Recette réelle pas à pas, script de démonstration, cibles `make`. Reste à exécuter la recette sur un hôte KVM + Open vSwitch.
+
+## 27 décembre 2026 — Phase 14 (ressources annexes, sans ligne de commande)
+
+Voir [`phases/14.md`](phases/14.md). Page Ressources, service privilégié à catalogue fermé, paquet autonome qui se configure seul, premier administrateur créé dans l'interface. Installation testée par `apt` sous systemd ; KVM reste à valider sur un hôte réel.
+
+## 27 décembre 2026 — Phase 15 (interface et éditeur 3D)
+
+Voir [`phases/15.md`](phases/15.md). Nouveau thème, accueil refait, topologie construite par glisser-déposer d’icônes 3D.

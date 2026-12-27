@@ -19,7 +19,7 @@ Référence relevée le 11 novembre 2026. Les versions directes sont épinglées
 | Redis | 7.4.3 |
 | Python agent | 3.12.12 |
 | FastAPI | 0.168.2 |
-| Ryu | 4.34 (Python 3.9–3.10 uniquement) — à remplacer par os-ken, voir ADR-003 |
+| os-ken | 5.0.0 (Python 3.12), remplace Ryu — voir ADR-003 et ADR-005 |
 | ws | 8.23.3 |
 | pytest | 9.2.0 |
 

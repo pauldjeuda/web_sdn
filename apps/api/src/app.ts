@@ -9,18 +9,32 @@ import { QueryTypes, type Transaction } from 'sequelize';
 import { z } from 'zod';
 import { computeImpact, compileIsolation, cookieForRule, detectConflicts, protectsManagement, type NetworkModel, type RuleSpec } from '@sdn/netmodel';
 import { changePasswordSchema, createMachineSchema, createUserSchema, loginSchema, policyRequestSchema, ruleSchema, updateUserSchema, type Role } from '@sdn/shared';
-import { appendAudit, listAudit, verifyAuditChain } from './audit.js';
-import { digest, hit } from './ratelimit.js';
+import { appendAudit } from './audit.js';
+import { digest, hit, refund } from './ratelimit.js';
 import { ACTIVE_STATUSES } from './operation-states.js';
 import { expressRouteKeys, findRoute, isMutation, roleAllows } from './access.js';
-import { config } from './config.js';
+import { config, originAllowed } from './config.js';
 import { sequelize, User } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
 import { operationsQueue } from './jobs.js';
 import { publishSdnEvent } from './events.js';
+import { pickFreeIp, pickFreeMac } from './allocation.js';
+import { uniqueViolation } from './db-errors.js';
+import { registerTopologyRoutes } from './topology-routes.js';
+import { loadNetworkModel } from './network-model.js';
+import { registerRollbackRoutes } from './rollback-routes.js';
+import { removesLastAdmin } from './account-rules.js';
+import { registerAuditRoutes } from './audit-routes.js';
+import { registerResourceRoutes } from './resources-routes.js';
+import { registerSetupRoutes } from './setup-routes.js';
+import { registerAccountRoutes } from './accounts-routes.js';
+import { linkThroughputs, registerMetricsRoutes } from './metrics-routes.js';
+import { registerPolicyRoutes } from './policies-routes.js';
+import { registerFlowRoutes } from './flows-routes.js';
+import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
 import { listAlerts } from './alerts.js';
-import { METRICS_RETENTION_HOURS, readActiveAlerts, readMetricHistory } from './monitoring.js';
-import { readLastReport, runReconciliation } from './reconciliation.js';
+import { METRICS_RETENTION_HOURS, readActiveAlerts, readLatestPorts, readMetricHistory } from './monitoring.js';
+import { readHistory, readLastReport, runReconciliation } from './reconciliation.js';
 
 type SessionClaims = jwt.JwtPayload & { role: Role; tv: number; sub: string; iat: number };
 declare global { namespace Express { interface Request { user?: User; requestId: string } } }
@@ -36,6 +50,8 @@ const dummyPasswordHash = await argon2.hash('compte-inexistant-ne-peut-pas-se-co
 app.disable('x-powered-by');
 app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'", 'ws:', 'wss:'], frameAncestors: ["'none'"] } }, ...(config.NODE_ENV === 'production' ? { hsts: { maxAge: 31_536_000, includeSubDomains: true } } : { hsts: false }), referrerPolicy: { policy: 'no-referrer' } }));
+// La vérification d'un export (jusqu'à 10 000 entrées) reçoit le fichier entier ; seule cette route accepte un corps volumineux.
+app.use('/api/v1/audit/export/verify', express.json({ limit: '12mb', strict: true }));
 app.use(express.json({ limit: '256kb', strict: true }));
 app.use((req, res, next) => {
   const headerId = req.get('x-request-id');
@@ -44,8 +60,8 @@ app.use((req, res, next) => {
 });
 app.use((req, res, next) => {
   const origin = req.get('origin');
-  if (origin && origin !== config.APP_BASE_URL) return problem(res, 403, 'FORBIDDEN_ROLE', 'Origine refusée.');
-  if (origin) { res.setHeader('Access-Control-Allow-Origin', config.APP_BASE_URL); res.setHeader('Access-Control-Allow-Credentials', 'true'); res.setHeader('Vary', 'Origin'); }
+  if (origin && !originAllowed(origin)) return problem(res, 403, 'FORBIDDEN_ROLE', 'Origine refusée.');
+  if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Credentials', 'true'); res.setHeader('Vary', 'Origin'); }
   if (req.method === 'OPTIONS') { res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-CSRF-Token,Idempotency-Key,If-Match'); return res.status(204).end(); }
   next();
 });
@@ -53,15 +69,21 @@ app.use('/api/v1', async (req, res, next) => {
   try {
     const spec = findRoute(req.method, req.path);
     if (!spec) return problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.');
-    if (spec.alias) { res.setHeader('Deprecation', 'true'); res.setHeader('Link', `</api/v1/topology${req.path}>; rel="successor-version"`); }
     if (spec.access === 'public') {
+      if (req.path === '/setup/admin') {
+        const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
+        if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
+      }
       if (req.path === '/auth/login') {
         const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
         if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
         try {
-          const byIp = await hit(redis, `login:ip:${req.ip ?? 'inconnue'}`, config.RATE_LIMIT_LOGIN_IP_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC);
+          const ipKey = `login:ip:${req.ip ?? 'inconnue'}`;
+          const byIp = await hit(redis, ipKey, config.RATE_LIMIT_LOGIN_IP_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC);
           const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : '';
-          const byAccount = email ? await hit(redis, `login:compte:${digest(email)}`, config.RATE_LIMIT_LOGIN_ACCOUNT_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC) : { allowed: true, retryAfterSec: 0 };
+          const accountKey = email ? `login:compte:${digest(email)}` : '';
+          res.locals.loginLimiterKeys = [ipKey, accountKey].filter(Boolean);
+          const byAccount = email ? await hit(redis, accountKey, config.RATE_LIMIT_LOGIN_ACCOUNT_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC) : { allowed: true, retryAfterSec: 0 };
           if (!byIp.allowed || !byAccount.allowed) {
             res.setHeader('Retry-After', String(Math.max(byIp.retryAfterSec, byAccount.retryAfterSec)));
             await appendAudit({ authorEmail: email || 'inconnu', action: 'auth.rate_limited', targetType: 'utilisateur', targetId: email || 'inconnu', result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' });
@@ -158,13 +180,12 @@ async function selectRows<T extends object>(sql: string, replacements: Record<st
   return sequelize.query<T>(sql, { replacements, type: QueryTypes.SELECT });
 }
 function decoded<T>(value: T | string | null): T | null { return value === null ? null : typeof value === 'string' ? JSON.parse(value) as T : value; }
-function macForId(id: string): string { return `02:${id.replaceAll('-', '').slice(0, 10).match(/.{2}/g)?.join(':') ?? '00:00:00:00:00'}`; }
 const ACTIVE_SQL = ACTIVE_STATUSES.map((status) => `'${status}'`).join(',');
 /** RG8 : opération active qui touche déjà une des machines (opération directe ou modèle de politique). */
 async function activeOperationOnMachines(ids: string[]): Promise<string | undefined> {
   if (!ids.length) return undefined;
   const [row] = await selectRows<{ id: string }>(
-    `SELECT id FROM operations WHERE statut IN (${ACTIVE_SQL}) AND ((cible_type='machines' AND cible_id IN (:ids)) OR (type='appliquer_modele' AND JSON_OVERLAPS(JSON_EXTRACT(parametres,'$.machine_ids'), CAST(:json AS JSON)))) LIMIT 1`,
+    `SELECT id FROM operations WHERE statut IN (${ACTIVE_SQL}) AND ((cible_type='machines' AND cible_id IN (:ids)) OR (type IN ('appliquer_modele','retirer_modele') AND JSON_OVERLAPS(JSON_EXTRACT(parametres,'$.machine_ids'), CAST(:json AS JSON)))) LIMIT 1`,
     { ids, json: JSON.stringify(ids) },
   );
   return row?.id;
@@ -244,6 +265,8 @@ api.post('/auth/login', async (req, res) => {
     return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Adresse ou mot de passe incorrect.');
   }
   user.tentativesEchec = 0; user.verrouilleJusqua = null; user.derniereConnexion = new Date(); await user.save();
+  // Une connexion réussie ne compte pas : seules les tentatives infructueuses épuisent la fenêtre de limitation.
+  for (const key of (res.locals.loginLimiterKeys as string[] | undefined) ?? []) await refund(redis, key);
   await audit('auth.login', 'succes');
   setSession(res, user); return res.json({ user: userDto(user) });
 });
@@ -259,21 +282,24 @@ api.post('/auth/change-password', async (req, res) => {
 });
 api.get('/topology', async (_req, res) => {
   try {
-    const [infra, observedSwitches, observedLinks, hosts, desiredSwitches, desiredMachines, desiredLinks] = await Promise.all([
+    const [infra, observedSwitches, observedLinks, hosts, desiredSwitches, desiredMachines, desiredLinks, latestPorts] = await Promise.all([
       infraClient.request<{ bridges: Array<Record<string, unknown>>; vms: Array<Record<string, unknown>> }>('/inspect'),
       controllerClient.request<Array<Record<string, unknown>>>('/switches'), controllerClient.request<Array<Record<string, unknown>>>('/links'),
       selectRows<Record<string, unknown>>("SELECT id,nom,mode,etat,derniere_vue FROM hotes WHERE supprime_le IS NULL ORDER BY nom"),
       selectRows<Record<string, unknown>>("SELECT * FROM switches WHERE supprime_le IS NULL ORDER BY nom"),
       selectRows<DbMachine>("SELECT * FROM machines WHERE supprime_le IS NULL ORDER BY nom"),
       selectRows<Record<string, unknown>>("SELECT * FROM liens WHERE supprime_le IS NULL ORDER BY id"),
+      readLatestPorts().catch(() => null),
     ]);
+    const ruleCounts = new Map((await selectRows<{ switch_id: string; total: number }>("SELECT switch_id, COUNT(*) AS total FROM regles_flux WHERE etat='applique' GROUP BY switch_id")).map((row) => [row.switch_id, Number(row.total)]));
+    const throughputs = linkThroughputs(desiredLinks as never, desiredSwitches as never, observedLinks as never, latestPorts?.ports ?? null);
     const bridgeByName = new Map(infra.bridges.map((bridge) => [String(bridge.name), bridge]));
     const actualVmById = new Map(infra.vms.map((vm) => [String(vm.id), vm]));
     const switchById = new Map(desiredSwitches.map((sw) => [String(sw.id), sw]));
     const switches = desiredSwitches.map((sw) => {
       const connected = observedSwitches.some((item) => item.dpid === sw.dpid && item.connected === true);
       const bridge = bridgeByName.get(String(sw.nom));
-      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: 0, ports: bridge?.ports ?? [] };
+      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, ui_position: sw.ui_position ?? null, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: ruleCounts.get(String(sw.id)) ?? 0, ports: bridge?.ports ?? [] };
     });
     const machines = desiredMachines.map((machine) => {
       const actual = actualVmById.get(machine.id);
@@ -285,7 +311,7 @@ api.get('/topology', async (_req, res) => {
         const from = candidate.src as { dpid?: string } | undefined; const to = candidate.dst as { dpid?: string } | undefined;
         return Boolean(a && b && ((from?.dpid === a.dpid && to?.dpid === b.dpid) || (from?.dpid === b.dpid && to?.dpid === a.dpid)));
       });
-      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: 8.4, index };
+      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: throughputs.get(String(link.id)) ? Number(((throughputs.get(String(link.id))?.total_bps ?? 0) / 1_000_000).toFixed(3)) : null, a_id: link.extremite_a_id, b_id: link.extremite_b_id, debit_max_mbps: link.debit_max_mbps ?? null, index };
     });
     const ecarts = [...switches, ...machines, ...links].filter((item) => item.statut_sync === 'ecart').map((item) => ({ cible_id: item.id, statut: 'ecart' }));
     res.json({ version: Date.now(), hotes: hosts, switches, machines, liens: links, ecarts });
@@ -300,8 +326,9 @@ api.get('/metrics/summary', async (_req, res) => {
     ]);
     const latest = history.at(-1);
     const first = history[0];
-    const trend = (start: number | undefined, end: number | undefined): number => start !== undefined && end !== undefined ? Number((((end - start) / Math.max(start, 1)) * 100).toFixed(1)) : 0;
-    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives), debit: trend(first?.debit_total_bps, latest?.debit_total_bps) } });
+    // Sans base de comparaison significative (compteurs à zéro au départ), aucun pourcentage n'est affiché.
+    const trend = (start: number | undefined, end: number | undefined, floor: number): number | null => start !== undefined && end !== undefined && start >= floor ? Number((((end - start) / start) * 100).toFixed(1)) : null;
+    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives, 1), debit: trend(first?.debit_total_bps, latest?.debit_total_bps, 10_000) } });
   } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE' }); }
 });
 const RETENTION_MINUTES = METRICS_RETENTION_HOURS * 60;
@@ -338,50 +365,61 @@ api.post('/reconciliation/run', async (req, res) => {
     return res.status(202).json({ status: 'terminee', rapport: report });
   } catch (error) { return res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: error instanceof Error ? error.message : 'Réconciliation indisponible.' }); }
 });
+const fixBody = z.object({ cibles: z.array(z.object({ type: z.enum(['switch', 'machine', 'link', 'flow']), id: z.string().min(1).max(80) }).strict()).min(1).max(200).optional() }).strict();
+api.get('/reconciliation/history', async (req, res) => {
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20) || 20));
+  try { const items = await readHistory(limit); res.json({ items, total: items.length }); }
+  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de réconciliation indisponible.' }); }
+});
 api.post('/reconciliation/fix', async (req, res) => {
   const key = validIdempotency(req);
   if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
   const report = await readLastReport();
   if (!report) return problem(res, 409, 'RECONCILIATION_NOT_RUN', 'Lancez une comparaison avant de demander une correction.');
   if (!report.total) return problem(res, 409, 'NO_DRIFT_FOUND', 'Aucun écart à corriger.');
+  const selection = fixBody.safeParse(req.body ?? {});
+  if (!selection.success) return problem(res, 422, 'VALIDATION_FAILED', 'La sélection d’écarts à corriger est invalide.', { violations: selection.error.issues });
+  const cibles = selection.data.cibles;
+  if (cibles) {
+    const fixable = new Set(report.ecarts.filter((item) => item.corrigeable && item.kind !== 'NON_GERE').map((item) => `${item.type}:${item.id}`));
+    const unknown = cibles.filter((item) => !fixable.has(`${item.type}:${item.id}`));
+    if (unknown.length) return problem(res, 422, 'DRIFT_NOT_FIXABLE', 'Certains écarts choisis n’existent pas dans le dernier rapport ou ne sont pas corrigeables.', { cibles: unknown });
+  }
   const [busyHost] = await selectRows<{ id: string }>(`SELECT id FROM operations WHERE type='reconcilier' AND cible_id=:host AND statut IN (${ACTIVE_SQL}) LIMIT 1`, { host: report.host_id });
   if (busyHost) return problem(res, 409, 'TARGET_BUSY', 'Une correction est déjà en cours sur cet hôte.', { operation_id: busyHost.id });
-  const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id }, idempotencyKey: key });
+  const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id, ...(cibles ? { cibles } : {}) }, idempotencyKey: key });
   return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
 });
 api.get('/operations', async (_req, res) => {
   const items = await selectRows<DbOperation>('SELECT * FROM operations ORDER BY cree_le DESC LIMIT 100');
   res.json({ items: items.map((item) => ({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) })), total: items.length });
 });
-api.get('/flows', async (_req, res) => {
-  const items = await selectRows<Record<string, unknown>>('SELECT * FROM regles_flux WHERE etat<>\'supprime\' ORDER BY switch_id,priorite DESC,id');
-  res.json({ items: items.map((item) => ({ ...item, criteres: decoded(item.criteres), actions: decoded(item.actions) })), total: items.length });
-});
-api.get('/policies/templates', (_req, res) => res.json({ items: [{ code: 'isolation', nom: 'Isolation', description: 'Bloque les échanges vers et depuis les machines sélectionnées.' }, { code: 'pare_feu_simple', nom: 'Pare-feu simple', description: 'Autorise ou bloque des protocoles et ports ciblés.' }, { code: 'limitation_debit', nom: 'Limitation de débit', description: 'Limite le débit entrant ou sortant.' }] }));
 
-api.get(['/topology/machines', '/machines'], async (_req, res) => {
+api.get('/topology/machines', async (_req, res) => {
   const items = await selectRows<DbMachine>('SELECT m.*,s.nom AS switch_nom,s.dpid FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.supprime_le IS NULL ORDER BY m.nom');
   res.json({ items, total: items.length });
 });
-api.post(['/topology/machines', '/machines'], async (req, res) => {
+api.post('/topology/machines', async (req, res) => {
   const parsed = createMachineSchema.safeParse(req.body);
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres de la machine sont invalides.', { violations: parsed.error.issues });
   const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
   const existing = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
   if (existing[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${existing[0].id}`).json({ operation_id: existing[0].id, status: 'en_attente', duplicate: true });
-  const input = parsed.data; const id = randomUUID(); const mac = macForId(id); const operationId = randomUUID(); let machineIp = '';
+  const input = parsed.data; const id = randomUUID(); let mac = ''; const operationId = randomUUID(); let machineIp = '';
   try {
     await sequelize.transaction(async (transaction) => {
-      const [host] = await sequelize.query<{ id: string }>('SELECT id FROM hotes WHERE id=:id AND supprime_le IS NULL LIMIT 1', { replacements: { id: input.hote_id }, type: QueryTypes.SELECT, transaction });
+      const [host] = await sequelize.query<{ id: string }>('SELECT id FROM hotes WHERE id=:id AND supprime_le IS NULL LIMIT 1 FOR UPDATE', { replacements: { id: input.hote_id }, type: QueryTypes.SELECT, transaction });
       const [sw] = await sequelize.query<{ id: string; hote_id: string }>('SELECT id,hote_id FROM switches WHERE id=:id AND supprime_le IS NULL LIMIT 1', { replacements: { id: input.switch_id }, type: QueryTypes.SELECT, transaction });
       if (!host || !sw || sw.hote_id !== host.id) throw new Error('HOST_OR_SWITCH_NOT_FOUND');
       const [count] = await sequelize.query<{ total: number }>('SELECT COUNT(*) AS total FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
       if ((count?.total ?? 0) >= config.MAX_MACHINES_PER_HOST) throw new Error('QUOTA_EXCEEDED');
+      // Le verrou de ligne sur l'hôte (premier SELECT ci-dessus, FOR UPDATE) sérialise les attributions : le cliché de lecture n'est pris qu'après l'obtention du verrou.
       const addresses = await sequelize.query<{ adresse_ip: string | null }>('SELECT adresse_ip FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
-      const used = new Set(addresses.map((item) => item.adresse_ip));
-      const freeHost = Array.from({ length: 100 }, (_, offset) => 100 + offset).find((candidate) => !used.has(`10.10.0.${candidate}`));
-      if (!freeHost) throw new Error('QUOTA_EXCEEDED');
-      machineIp = `10.10.0.${freeHost}`;
+      const freeIp = pickFreeIp(addresses.map((item) => item.adresse_ip));
+      if (!freeIp) throw new Error('QUOTA_EXCEEDED');
+      machineIp = freeIp;
+      const macs = await sequelize.query<{ adresse_mac: string }>('SELECT adresse_mac FROM machines', { type: QueryTypes.SELECT, transaction });
+      mac = pickFreeMac(new Set(macs.map((item) => item.adresse_mac)));
       await sequelize.query(
         `INSERT INTO machines (id,hote_id,switch_id,nom,etat,vcpu,memoire_mo,disque_go,image,adresse_mac,adresse_ip,port_ovs,statut_sync)
          VALUES (:id,:host,:switch,:name,'creee',:vcpu,:memory,:disk,:image,:mac,:ip,:port,'a_appliquer')`,
@@ -390,13 +428,15 @@ api.post(['/topology/machines', '/machines'], async (req, res) => {
       await sequelize.query(
         `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,cle_idempotence,debut)
          VALUES (:id,'creer_machine','machines',:target,:params,NULL,JSON_ARRAY(),'en_attente',NULL,:author,:key,NOW(3))`,
-        { replacements: { id: operationId, target: id, params: JSON.stringify({ demarrer: true }), author: req.user?.id, key }, transaction },
+        { replacements: { id: operationId, target: id, params: JSON.stringify({ demarrer: true, switch_id: input.switch_id }), author: req.user?.id, key }, transaction },
       );
     });
   } catch (error) {
     if (error instanceof Error && error.message === 'QUOTA_EXCEEDED') return problem(res, 409, 'QUOTA_EXCEEDED', `La limite de ${config.MAX_MACHINES_PER_HOST} machines par hôte est atteinte.`);
     if (error instanceof Error && error.message === 'HOST_OR_SWITCH_NOT_FOUND') return problem(res, 422, 'VALIDATION_FAILED', 'Choisissez un hôte et un switch existants sur le même hôte.');
-    if (error instanceof Error && /Duplicate entry/.test(error.message)) return problem(res, 409, 'NAME_ALREADY_USED', 'Ce nom de machine est déjà utilisé sur cet hôte.');
+    const unique = uniqueViolation(error) ?? '';
+    if (unique.includes('uq_machine_actif_ip') || unique.includes('adresse_mac')) return problem(res, 409, 'TARGET_BUSY', 'Une autre création a réservé la même adresse ; réessayez.');
+    if (unique.includes('uq_machine_actif_nom')) return problem(res, 409, 'NAME_ALREADY_USED', 'Ce nom de machine est déjà utilisé sur cet hôte.');
     throw error;
   }
   const operationInput = { type: 'creer_machine', targetType: 'machines', targetId: id, user: req.user as User };
@@ -405,7 +445,7 @@ api.post(['/topology/machines', '/machines'], async (req, res) => {
   return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, machine_id: id, status: 'en_attente' });
 });
 for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['stop', '/stop', 'arreter_machine']] as const) {
-  api.post([`/topology/machines/:id${path}`, `/machines/:id${path}`], async (req, res) => {
+  api.post(`/topology/machines/:id${path}`, async (req, res) => {
     const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
     const machineId = typeof req.params.id === 'string' ? req.params.id : '';
     const machine = await selectRows<DbMachine>('SELECT * FROM machines WHERE id=:id AND supprime_le IS NULL LIMIT 1', { id: machineId });
@@ -418,85 +458,13 @@ for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['s
     return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate, action: verb });
   });
 }
-api.get(['/topology/machines/:id/console', '/machines/:id/console'], (_req, res) => problem(res, 409, 'CONSOLE_UNAVAILABLE_SIMULATED', 'La console est disponible uniquement avec une infrastructure réelle.'));
+registerTopologyRoutes(api, { problem, selectRows, queueOperation, validIdempotency, redis });
+registerFlowRoutes(api, { problem, selectRows, queueOperation, validIdempotency });
 
-function normalizeRule(rule: RuleSpec): RuleSpec {
-  const criteria = { ...rule.criteres };
-  if ((criteria.ipv4_src || criteria.ipv4_dst || criteria.ip_proto !== undefined || criteria.tcp_src || criteria.tcp_dst || criteria.udp_src || criteria.udp_dst) && criteria.eth_type === undefined) criteria.eth_type = 0x0800;
-  if ((criteria.tcp_src !== undefined || criteria.tcp_dst !== undefined) && criteria.ip_proto === undefined) criteria.ip_proto = 6;
-  if ((criteria.udp_src !== undefined || criteria.udp_dst !== undefined) && criteria.ip_proto === undefined) criteria.ip_proto = 17;
-  return { ...rule, criteres: criteria };
-}
-const protectedConfig = { cidrs: ['127.0.0.0/8', ...config.MANAGEMENT_CIDRS], ports: config.MANAGEMENT_PORTS };
-api.post('/flows/preview', async (req, res) => {
-  const parsed = ruleSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La règle contient des critères ou actions invalides.', { violations: parsed.error.issues });
-  const candidate = normalizeRule(parsed.data);
-  if (!protectsManagement(candidate, protectedConfig)) return problem(res, 409, 'RULE_PROTECTED_MANAGEMENT', 'Cette règle pourrait couper l’accès de gestion.');
-  const existingRows = await selectRows<FlowRowApi>("SELECT id,switch_id,nom,priorite,table_id,criteres,actions FROM regles_flux WHERE switch_id=:switch AND etat<>'supprime' AND statut_sync<>'erreur'", { switch: candidate.switch_id });
-  const existing = existingRows.map((item) => ({ id: String(item.id), switch_id: item.switch_id, nom: item.nom, priorite: item.priorite, table_id: item.table_id, criteres: decoded(item.criteres) ?? {}, actions: decoded(item.actions) ?? [] } as RuleSpec));
-  const conflicts = detectConflicts(candidate, existing);
-  const violations = conflicts.filter((item) => item.severity === 'bloquant'); const warnings = conflicts.filter((item) => item.severity === 'avertissement');
-  return res.json({ regle: candidate, violations, avertissements: warnings, requires_acknowledgement: warnings.length > 0 });
-});
-
-type FlowRowApi = { id: number; switch_id: string; nom: string; priorite: number; table_id: number; criteres: unknown; actions: unknown };
-type PolicyMachine = { id: string; switch_id: string; adresse_mac: string; nom: string; etat: string };
-async function policyPreview(parametres: { machines: string[]; mode: 'totale' | 'groupe' }): Promise<{ compiled: ReturnType<typeof compileIsolation>; impact: ReturnType<typeof computeImpact>; violations: Array<{ code: string; rules: string[] }> }> {
-  const machines = await selectRows<PolicyMachine>('SELECT id,switch_id,adresse_mac,nom,etat FROM machines WHERE id IN (:ids) AND supprime_le IS NULL', { ids: parametres.machines });
-  if (machines.length !== parametres.machines.length) throw new Error('MACHINE_NOT_FOUND');
-  const compiled = compileIsolation(parametres, machines.map((item) => ({ id: item.id, switch_id: item.switch_id, mac: item.adresse_mac })));
-  const networkMachines = await selectRows<PolicyMachine>('SELECT id,switch_id,adresse_mac,nom,etat FROM machines WHERE supprime_le IS NULL');
-  const switches = await selectRows<{ id: string; statut_sync: string }>('SELECT id,statut_sync FROM switches WHERE supprime_le IS NULL');
-  const links = await selectRows<{ extremite_a_id: string; extremite_b_id: string; etat: string }>("SELECT extremite_a_id,extremite_b_id,etat FROM liens WHERE supprime_le IS NULL AND type='switch_switch'");
-  const flowRows = await selectRows<FlowRowApi>('SELECT id,switch_id,nom,priorite,table_id,criteres,actions FROM regles_flux WHERE etat<>\'supprime\'');
-  const rules: RuleSpec[] = flowRows.map((item) => ({ id: String(item.id), switch_id: item.switch_id, nom: item.nom, priorite: item.priorite, table_id: item.table_id, criteres: decoded(item.criteres) ?? {}, actions: decoded(item.actions) ?? [] } as RuleSpec));
-  const model: NetworkModel = {
-    machines: networkMachines.map((item) => ({ id: item.id, mac: item.adresse_mac, switch_id: item.switch_id, etat: item.etat === 'demarree' ? 'demarree' : 'arretee' })),
-    switches: switches.map((item) => ({ id: item.id, etat: item.statut_sync === 'applique' ? 'actif' : 'deconnecte' })),
-    liens: links.map((item) => ({ a: item.extremite_a_id, b: item.extremite_b_id, etat: item.etat === 'actif' ? 'actif' : 'en_panne' })), regles: rules,
-  };
-  const after: NetworkModel = { ...model, regles: [...rules, ...compiled.regles] };
-  const violations = compiled.regles.filter((rule) => !protectsManagement(rule, protectedConfig)).map((rule) => ({ code: 'RULE_PROTECTED_MANAGEMENT', rules: [rule.nom] }));
-  return { compiled, impact: computeImpact(model, after), violations };
-}
-api.post('/policies/preview', async (req, res) => {
-  const parsed = policyRequestSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres du modèle sont invalides.', { violations: parsed.error.issues });
-  try {
-    const result = await policyPreview(parsed.data.parametres);
-    res.json({ code: parsed.data.code, regles: result.compiled.regles, meters: result.compiled.meters, impact: result.impact, violations: result.violations, avertissements: [], requires_acknowledgement: false });
-  } catch (error) { if (error instanceof Error && error.message === 'MACHINE_NOT_FOUND') return problem(res, 404, 'NOT_FOUND', 'Une machine sélectionnée est introuvable.'); throw error; }
-});
-api.post('/policies/apply', async (req, res) => {
-  const parsed = policyRequestSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres du modèle sont invalides.', { violations: parsed.error.issues });
-  const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
-  const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
-  if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
-  const busy = await activeOperationOnMachines(parsed.data.parametres.machines);
-  if (busy) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur une des machines choisies.', { operation_id: busy });
-  const preview = await policyPreview(parsed.data.parametres);
-  if (preview.violations.length) return problem(res, 409, 'RULE_PROTECTED_MANAGEMENT', 'Le modèle contient une règle interdite.', { violations: preview.violations });
-  const instanceId = randomUUID(); const operationId = randomUUID(); const flowIds: number[] = [];
-  await sequelize.transaction(async (transaction) => {
-    for (const rule of preview.compiled.regles) {
-      await sequelize.query(
-        `INSERT INTO regles_flux (switch_id,nom,priorite,table_id,criteres,actions,source,modele_id,instance_politique_id,etat,statut_sync,cree_par)
-         VALUES (:switch,:name,:priority,:tableId,:criteria,:actions,'modele',NULL,:instance,'brouillon','a_appliquer',:author)`,
-        { replacements: { switch: rule.switch_id, name: rule.nom, priority: rule.priorite, tableId: rule.table_id, criteria: JSON.stringify(rule.criteres), actions: JSON.stringify(rule.actions), instance: instanceId, author: req.user?.id }, transaction },
-      );
-      const [inserted] = await sequelize.query<{ id: number }>('SELECT LAST_INSERT_ID() AS id', { type: QueryTypes.SELECT, transaction });
-      if (inserted) flowIds.push(inserted.id);
-    }
-    await sequelize.query(
-      `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,cle_idempotence,debut)
-       VALUES (:id,'appliquer_modele','policies',:target,:params,:snapshot,JSON_ARRAY(),'en_attente',NULL,:author,:key,NOW(3))`,
-      { replacements: { id: operationId, target: instanceId, params: JSON.stringify({ instance_id: instanceId, code: 'isolation', flow_ids: flowIds, machine_ids: parsed.data.parametres.machines, mode: parsed.data.parametres.mode }), snapshot: JSON.stringify({ impact: preview.impact }), author: req.user?.id, key }, transaction },
-    );
-  });
-  await publishOperation(operationId, { type: 'appliquer_modele', targetType: 'policies', targetId: instanceId, user: req.user as User });
-  return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, instance_id: instanceId, status: 'en_attente', impact: preview.impact });
-});
+registerPolicyRoutes(api, { problem, selectRows, validIdempotency, publishOperation, activeOperationOnMachines });
 
 api.get('/connectivity/probe', async (req, res) => {
+  if (config.INFRA_MODE !== 'simulated') return problem(res, 501, 'NOT_IMPLEMENTED', 'La sonde de connectivité n’est pas disponible en mode réel : seule la présence des flux est vérifiée.');
   const src = String(req.query.src ?? ''); const dst = String(req.query.dst ?? '');
   const machines = await selectRows<{ id: string; nom: string }>('SELECT id,nom FROM machines WHERE supprime_le IS NULL AND (id IN (:src,:dst) OR nom IN (:src,:dst))', { src, dst });
   const source = machines.find((item) => item.id === src || item.nom === src); const destination = machines.find((item) => item.id === dst || item.nom === dst);
@@ -506,7 +474,7 @@ api.get('/connectivity/probe', async (req, res) => {
 });
 
 const simulatorFaultSchema = z.object({
-  kind: z.enum(['latency', 'fail_next', 'fail_endpoint', 'partition', 'switch_disconnect', 'link_down', 'controller_restart', 'drift_remove_flow', 'drift_add_foreign_flow', 'vm_crash']),
+  kind: z.enum(['latency', 'fail_next', 'fail_endpoint', 'partition', 'switch_disconnect', 'link_down', 'controller_restart', 'drift_remove_flow', 'drift_add_foreign_flow', 'drift_add_managed_flow', 'drift_modify_flow', 'drift_remove_vm', 'drift_remove_bridge', 'drift_remove_link', 'vm_crash']),
   params: z.record(z.string(), z.unknown()).default({}),
 }).strict();
 api.post('/simulator/faults', async (req, res) => {
@@ -524,7 +492,7 @@ api.delete('/simulator/faults/:id', async (req, res) => {
 });
 
 api.get('/users', async (_req, res) => {
-  const items = await User.findAll({ attributes: ['id', 'nom', 'email', 'role', 'etat', 'derniereConnexion', 'doitChangerMotDePasse'], order: [['nom', 'ASC']] });
+  const items = await User.findAll({ where: { etat: ['actif', 'desactive'] }, attributes: ['id', 'nom', 'email', 'role', 'etat', 'derniereConnexion', 'doitChangerMotDePasse'], order: [['nom', 'ASC']] });
   res.json({ items: items.map((item) => ({ id: item.id, nom: item.nom, email: item.email, role: item.role, etat: item.etat, derniere_connexion: item.derniereConnexion, doit_changer_mot_de_passe: item.doitChangerMotDePasse })), total: items.length });
 });
 api.post('/users', async (req, res) => {
@@ -542,10 +510,8 @@ api.patch('/users/:id', async (req, res) => {
   if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La mise à jour du compte est invalide.', { violations: parsed.error.issues });
   const targetId = typeof req.params.id === 'string' ? req.params.id : '';
   const target = await User.findByPk(targetId);
-  if (!target) return problem(res, 404, 'NOT_FOUND', 'Compte introuvable.');
-  if (target.role === 'administrateur' && target.etat === 'actif' && (parsed.data.role !== undefined && parsed.data.role !== 'administrateur' || parsed.data.etat === 'desactive')) {
-    if (await User.count({ where: { role: 'administrateur', etat: 'actif' } }) <= 1) return problem(res, 409, 'LAST_ADMIN', 'La plateforme doit conserver au moins un administrateur actif.');
-  }
+  if (!target || target.etat === 'supprime') return problem(res, 404, 'NOT_FOUND', 'Compte introuvable.');
+  if (removesLastAdmin(target, parsed.data, await User.count({ where: { role: 'administrateur', etat: 'actif' } }))) return problem(res, 409, 'LAST_ADMIN', 'La plateforme doit conserver au moins un administrateur actif.');
   const before = { role: target.role, etat: target.etat };
   if (parsed.data.role !== undefined) target.role = parsed.data.role;
   if (parsed.data.etat !== undefined) { target.etat = parsed.data.etat; target.tokenVersion += 1; }
@@ -560,40 +526,13 @@ api.get('/operations/:id', async (req, res) => {
   if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
   res.json({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) });
 });
-api.get('/operations/:id/rollback-preview', async (req, res) => {
-  const [item] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
-  if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
-  if (item.statut !== 'appliquee' || item.annulee_par_id) return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Cette opération ne peut pas être annulée.');
-  if (item.type !== 'appliquer_modele') return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Le retour arrière de ce type d’opération n’est pas disponible.');
-  const params = decoded(item.parametres) as { instance_id?: string } | null;
-  const flows = await selectRows<{ id: number; nom: string }>('SELECT id,nom FROM regles_flux WHERE instance_politique_id=:instance AND etat<>\'supprime\'', { instance: params?.instance_id });
-  res.json({ operation_id: item.id, plan: flows.map((flow) => ({ action: 'supprimer_flux', nom: flow.nom })), dependantes: [], cascade_requise: false });
-});
-api.post('/operations/:id/rollback', async (req, res) => {
-  const [original] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
-  if (!original) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
-  if (original.statut !== 'appliquee' || original.annulee_par_id || original.type !== 'appliquer_modele') return problem(res, 409, 'OPERATION_NOT_ROLLBACKABLE', 'Cette opération ne peut pas être annulée.');
-  const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
-  const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
-  if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
-  const pendingRollback = await selectRows<{ id: string }>("SELECT id FROM operations WHERE operation_parente_id=:id AND type='annuler' AND statut IN ('en_attente','validation','application','verification','retour_arriere') LIMIT 1", { id: original.id });
-  if (pendingRollback[0]) return problem(res, 409, 'TARGET_BUSY', 'Un retour arrière est déjà en cours.', { operation_id: pendingRollback[0].id });
-  const rollbackId = randomUUID();
-  const operationInput = { type: 'annuler', targetType: original.cible_type, targetId: original.cible_id, user: req.user as User };
-  await sequelize.query(
-    `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,operation_parente_id,cle_idempotence,debut)
-     VALUES (:id,'annuler',:targetType,:targetId,:params,NULL,JSON_ARRAY(),'en_attente',NULL,:author,:parent,:key,NOW(3))`,
-    { replacements: { id: rollbackId, targetType: original.cible_type, targetId: original.cible_id, params: JSON.stringify({ operation_id: original.id }), author: req.user?.id, parent: original.id, key } },
-  );
-  await publishOperation(rollbackId, operationInput);
-  return res.status(202).setHeader('Location', `/api/v1/operations/${rollbackId}`).json({ operation_id: rollbackId, status: 'en_attente' });
-});
+registerRollbackRoutes(api, { problem, selectRows, validIdempotency, publishOperation });
+registerMetricsRoutes(api, { problem, selectRows });
 
-api.get('/audit', async (req, res) => {
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));
-  res.json({ items: await listAudit(limit) });
-});
-api.get('/audit/verify', async (_req, res) => res.json(await verifyAuditChain()));
+registerAuditRoutes(api, { problem, privateKey });
+registerAccountRoutes(api, { problem, userDto });
+registerResourceRoutes(api, { problem });
+registerSetupRoutes(api, { problem, userDto, setSession });
 app.use('/api/v1', api);
 app.use((_req, res) => problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.'));
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {

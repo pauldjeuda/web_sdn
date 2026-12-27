@@ -1,0 +1,15 @@
+Package: sdn-platform
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: amd64
+Maintainer: Atelier SDN <noreply@example.invalid>
+Depends: python3.12, python3.12-venv, openssl, curl, openvswitch-switch, libvirt-daemon-system, libvirt-clients, qemu-system-x86, qemu-utils, nginx, redis-server, mysql-server (>= 8.0)
+Recommends: iperf3, xdg-utils
+Description: Atelier SDN — plateforme web de pilotage de réseaux définis par logiciel
+ Interface web, API, worker, contrôleur OpenFlow (os-ken) et agent
+ d'infrastructure (Open vSwitch + libvirt/KVM) installés sur un même hôte.
+ La configuration est automatique : ouvrir « Atelier SDN » dans le menu des
+ applications, ou https://localhost:8443 sur cette machine.
+ Le mode réel est NON VALIDÉ EN ENVIRONNEMENT RÉEL : voir
+ /usr/share/doc/sdn-platform/RECETTE-REELLE.md.

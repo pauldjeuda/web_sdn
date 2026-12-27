@@ -17,9 +17,9 @@ describe('WebSocket /ws', () => {
     const observer = await createUser('observateur'); const operator = await createUser('operateur');
     const [obs, ope] = await Promise.all([openWs({ cookie: observer.client.cookieHeader }), openWs({ cookie: operator.client.cookieHeader })]);
     expect(obs.opened && ope.opened).toBe(true);
-    const machines = await operator.client.get('/machines');
+    const machines = await operator.client.get('/topology/machines');
     const id = machines.json.items[0].id as string;
-    expect((await operator.client.post(`/machines/${id}/start`)).status).toBeLessThan(300);
+    expect((await operator.client.post(`/topology/machines/${id}/start`)).status).toBeLessThan(300);
     await sleep(2500);
     const kinds = (outcome: typeof obs): string[] => outcome.events.map((item) => item.event);
     expect(kinds(ope)).toContain('operation.updated');

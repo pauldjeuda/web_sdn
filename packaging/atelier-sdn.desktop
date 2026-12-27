@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Atelier SDN
+Comment=Piloter le réseau virtuel
+Exec=xdg-open https://localhost:8443
+Icon=network-workgroup
+Terminal=false
+Categories=Network;System;

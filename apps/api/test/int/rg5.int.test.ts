@@ -20,7 +20,7 @@ describe('RG5 · accès de gestion protégé (API)', () => {
     expect(reply.status).toBe(200);
   });
   it('RG5 les modèles de politique générés restent acceptés (isolation d’une machine)', async () => {
-    const machines = await op.client.get('/machines');
+    const machines = await op.client.get('/topology/machines');
     const id = machines.json.items.find((item: { etat: string }) => item.etat === 'demarree')?.id;
     const reply = await op.client.post('/policies/preview', { code: 'isolation', parametres: { machines: [id], mode: 'totale' } });
     expect([200, 422]).toContain(reply.status);

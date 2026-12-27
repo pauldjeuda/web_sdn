@@ -1,0 +1,30 @@
+[Unit]
+Description=SDN OpenFlow Controller (os-ken)
+After=network-online.target openvswitch-switch.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sdncontroller
+Group=sdncontroller
+EnvironmentFile=@ETC@/controller.env
+ExecStart=/bin/sh -c 'ADAPTER_TOKEN="$(cat @ETC@/adapter.token)" exec @PREFIX@/controller-venv/bin/python -m sdn_controller'
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+ReadWritePaths=@STATE@/controller
+ReadOnlyPaths=@ETC@
+
+[Install]
+WantedBy=multi-user.target

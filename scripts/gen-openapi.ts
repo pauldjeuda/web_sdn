@@ -23,7 +23,6 @@ export function buildOpenApi(): string {
     lines.push(`  ${path}:`);
     for (const route of [...routes].sort((x, y) => x.method.localeCompare(y.method))) {
       lines.push(`    ${route.method.toLowerCase()}:`, `      summary: ${JSON.stringify(route.resume)}`);
-      if (route.alias) lines.push('      deprecated: true');
       lines.push(route.access === 'public' ? '      security: []' : '      security: [{ session: [] }]');
       lines.push(`      x-role-minimal: ${ACCESS_RANK[route.access] ?? route.access}`, `      x-idempotent: ${route.idempotent === true}`);
       const params = [...route.path.matchAll(/:([A-Za-z]+)/g)].map((m) => m[1]!);
@@ -42,7 +41,7 @@ export function buildOpenApi(): string {
   return `${lines.join('\n')}\n`;
 }
 export function buildApiDoc(): string {
-  const rows = ROUTES.map((r) => `| \`${r.method}\` | \`/api/v1${r.path}\` | ${r.access} | ${r.idempotent ? 'oui' : 'non'} | ${r.succes} | ${r.resume}${r.alias ? ' **(alias obsolète, supprimé en phase 11)**' : ''} |`);
+  const rows = ROUTES.map((r) => `| \`${r.method}\` | \`/api/v1${r.path}\` | ${r.access} | ${r.idempotent ? 'oui' : 'non'} | ${r.succes} | ${r.resume} |`);
   return [
     '# API REST — référence des routes', '',
     '> Fichier **généré** par `npm run openapi` à partir de `apps/api/src/access.ts` (registre unique des routes). Ne pas modifier à la main.',

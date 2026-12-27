@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['apps/api/test/int/**/*.int.test.ts'],
+    globalSetup: ['apps/api/test/int/global-teardown.ts'],
     testTimeout: 60_000, hookTimeout: 60_000, fileParallelism: false,
   },
 });
