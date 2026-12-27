@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { admin, Client, createUser, sleep, sql } from './harness.js';
 
 describe('Ressources annexes de l’hôte (mode simulé)', () => {
+  // La matrice rôle × route (access.int.test.ts) lance elle aussi une installation : attendre que l'hôte soit libre.
+  beforeEach(async () => { const a = await admin(); for (let i = 0; i < 40 && (await a.get('/resources')).json.tache?.statut === 'en_cours'; i += 1) await sleep(250); });
   it('installe ce qui manque, dans l’ordre, puis l’hôte est prêt ; actions journalisées', async () => {
     const a = await admin(); const before = await a.get('/resources');
     expect(before.status).toBe(200); expect(before.json.mode).toBe('simulated');
