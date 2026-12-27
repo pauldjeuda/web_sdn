@@ -3,12 +3,13 @@ import { QueryTypes } from 'sequelize';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { Role } from '@sdn/shared';
 import { app, authenticateSessionCookie, redis } from './app.js';
-import { config } from './config.js';
+import { config, originAllowed } from './config.js';
 import { closeEventPublisher, subscribeSdnEvents, type SdnEvent } from './events.js';
 import { initializeDatabase, sequelize } from './db.js';
 import { operationsQueue } from './jobs.js';
 import { bridgeConsole } from './console-proxy.js';
 import { consoleTicketKey } from './topology-routes.js';
+import { prepareOnStart } from './resources/service.js';
 import { startMetricsCollector } from './monitoring.js';
 
 type ClientState = { socket: WebSocket; cookie: string; userId: string; role: Role; alive: boolean; expiresAt: number };
@@ -35,7 +36,7 @@ async function bootstrap(): Promise<void> {
   /** Console VNC : origine contrôlée, session valide (rôle opérateur) et ticket à usage unique (GETDEL), lié à l'utilisateur et à la machine. */
   const handleConsoleUpgrade = async (request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): Promise<void> => {
     try {
-      if (request.headers.origin !== config.APP_BASE_URL) return denyUpgrade(socket, 403);
+      if (!originAllowed(request.headers.origin)) return denyUpgrade(socket, 403);
       const authenticated = await authenticateSessionCookie(request.headers.cookie ?? '');
       if (!authenticated) return denyUpgrade(socket, 401);
       if (roleRank[authenticated.user.role] < roleRank.operateur) return denyUpgrade(socket, 403);
@@ -55,7 +56,7 @@ async function bootstrap(): Promise<void> {
       const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
       if (pathname === '/ws/console') return void handleConsoleUpgrade(request, socket, head);
       if (pathname !== '/ws') return denyUpgrade(socket, 404);
-      if (request.headers.origin !== config.APP_BASE_URL) return denyUpgrade(socket, 403);
+      if (!originAllowed(request.headers.origin)) return denyUpgrade(socket, 403);
       if (clients.size >= 200) return denyUpgrade(socket, 503);
       const authenticated = await authenticateSessionCookie(request.headers.cookie ?? '');
       if (!authenticated) return denyUpgrade(socket, 401);
@@ -85,7 +86,8 @@ async function bootstrap(): Promise<void> {
     }
   }, 25_000);
   heartbeat.unref();
-  server.listen(config.API_PORT, '0.0.0.0', () => process.stdout.write(`API SDN prête sur :${config.API_PORT}\n`));
+  server.listen(config.API_PORT, config.API_HOST, () => process.stdout.write(`API SDN prête sur :${config.API_PORT}\n`));
+  void prepareOnStart().catch((error: unknown) => process.stderr.write(`Préparation des ressources : ${error instanceof Error ? error.message : 'erreur'}\n`));
   let stopping = false;
   const stop = (): void => {
     if (stopping) return;

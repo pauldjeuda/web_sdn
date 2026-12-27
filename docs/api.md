@@ -73,6 +73,11 @@
 | `PATCH` | `/api/v1/users/:id` | administrateur | oui | 200 | Modifie le rôle ou l’état d’un compte. |
 | `POST` | `/api/v1/users/:id/reset-password` | administrateur | oui | 200 | Réinitialise le mot de passe d’un compte (nouveau mot de passe initial affiché une fois). |
 | `DELETE` | `/api/v1/users/:id` | administrateur | oui | 204 | Supprime (anonymise) un compte ; le dernier administrateur actif est protégé. |
+| `GET` | `/api/v1/setup/status` | public | non | 200 | Première installation : indique si le premier administrateur reste à créer. |
+| `POST` | `/api/v1/setup/admin` | public | non | 201 | Crée le premier administrateur (une seule fois, depuis l’hôte lui-même). |
+| `GET` | `/api/v1/resources` | administrateur | non | 200 | Ressources annexes de l’hôte : état, dépendances et dernière tâche. |
+| `POST` | `/api/v1/resources/install` | administrateur | oui | 202 | Installe et configure les ressources manquantes, dans l’ordre des dépendances. |
+| `POST` | `/api/v1/resources/:id/restart` | administrateur | oui | 202 | Redémarre le service associé à une ressource. |
 | `GET` | `/api/v1/audit` | administrateur | non | 200 | Journal d’audit filtrable (auteur, action, résultat, cible, opération, dates) avec pagination par curseur. |
 | `GET` | `/api/v1/audit/export` | administrateur | non | 200 | Export CSV ou JSON du journal filtré, signé (HMAC-SHA256, en-tête X-Audit-Signature). |
 | `POST` | `/api/v1/audit/export/verify` | administrateur | non | 200 | Vérifie la signature d’un export du journal. |

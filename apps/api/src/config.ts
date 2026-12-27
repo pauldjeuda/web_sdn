@@ -4,6 +4,13 @@ import { parseCidr } from '@sdn/netmodel';
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   APP_BASE_URL: z.url().default('https://localhost:8443'),
+  // Autres adresses autorisées pour ouvrir l'interface (nom d'hôte, IP du réseau local), séparées par des virgules.
+  APP_EXTRA_ORIGINS: z.string().default('').transform((value) => value.split(',').map((item) => item.trim()).filter(Boolean))
+    .refine((items) => items.every((item) => /^https:\/\/[A-Za-z0-9._[\]:-]+$/.test(item)), { message: 'APP_EXTRA_ORIGINS : liste d’origines https:// séparées par des virgules.' }),
+  // Derrière un proxy sur la même machine : 127.0.0.1 (sinon l'adresse du client pourrait être falsifiée en contournant le proxy).
+  API_HOST: z.string().min(1).default('0.0.0.0'),
+  HELPER_SOCKET: z.string().min(1).default('/run/sdn/helper.sock'),
+  RESOURCES_AUTO_PREPARE: z.enum(['true', 'false']).default('false'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   INFRA_MODE: z.enum(['simulated', 'real']).default('simulated'),
   CONTROLLER_URL: z.url().default('http://localhost:9000/controller'),
@@ -62,3 +69,5 @@ if (!parsed.success) {
   process.exit(1);
 }
 export const config = parsed.data;
+const origins = new Set([config.APP_BASE_URL, ...config.APP_EXTRA_ORIGINS]);
+export const originAllowed = (origin: string | undefined): boolean => origin !== undefined && origins.has(origin);

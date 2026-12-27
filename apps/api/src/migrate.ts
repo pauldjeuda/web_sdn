@@ -12,7 +12,7 @@ const db = new Sequelize(process.env.DB_NAME ?? 'sdn', process.env.DB_MIGRATOR_U
 async function grantRuntimePrivileges(): Promise<void> {
   const database = process.env.DB_NAME ?? 'sdn'; const appUser = process.env.DB_APP_USER ?? 'sdn_app';
   if (!/^[A-Za-z0-9_]+$/.test(database) || !/^[A-Za-z0-9_]+$/.test(appUser)) throw new Error('Database and user names must be alphanumeric/underscore.');
-  const tables = ['utilisateurs', 'hotes', 'switches', 'machines', 'liens', 'regles_flux', 'modeles_politiques', 'operations', 'alertes'];
+  const tables = ['utilisateurs', 'hotes', 'switches', 'machines', 'liens', 'regles_flux', 'modeles_politiques', 'operations', 'alertes', 'taches_ressources'];
   // Une base neuve n'a pas encore toutes les tables (ex. `alertes`, créée par une migration ultérieure) : seules les tables présentes reçoivent des droits ici,
   // les autres migrations rappellent cette fonction après leur création.
   const [present] = await db.query('SELECT table_name AS nom FROM information_schema.tables WHERE table_schema = ?', { replacements: [database] }) as [Array<{ nom: string }>, unknown];
@@ -41,6 +41,15 @@ async function createAlertsTable(): Promise<void> {
     ouverte_le DATETIME(3) NOT NULL, resolue_le DATETIME(3) NULL,
     cle_ouverte VARCHAR(120) GENERATED ALWAYS AS (IF(statut='ouverte', cle, NULL)) STORED,
     UNIQUE KEY uq_alerte_ouverte(cle_ouverte), KEY ix_alerte_statut(statut,ouverte_le), KEY ix_alerte_code(code)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+  await grantRuntimePrivileges();
+}
+
+async function createResourceTasksTable(): Promise<void> {
+  await db.query(`CREATE TABLE IF NOT EXISTS taches_ressources (
+    id CHAR(36) PRIMARY KEY, type ENUM('installation','redemarrage') NOT NULL, statut ENUM('en_cours','succes','partiel','echec') NOT NULL,
+    auteur VARCHAR(190) NOT NULL, etapes JSON NOT NULL, journal JSON NOT NULL,
+    cree_le DATETIME(3) NOT NULL, termine_le DATETIME(3) NULL, KEY ix_tache_date(cree_le)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
   await grantRuntimePrivileges();
 }
@@ -74,6 +83,7 @@ const umzug = new Umzug({
     { name: '004-unicite-elements-actifs', up: uniqueActiveNamesAndAddresses },
     { name: '005-catalogue-modeles', up: catalogueModeles },
     { name: '006-comptes-supprimes', up: async () => { await db.query("ALTER TABLE utilisateurs MODIFY etat ENUM('actif','desactive','supprime') NOT NULL DEFAULT 'actif'"); } },
+    { name: '007-taches-ressources', up: createResourceTasksTable },
   ],
   context: db,
   storage: new SequelizeStorage({ sequelize: db }),

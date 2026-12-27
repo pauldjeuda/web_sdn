@@ -21,7 +21,8 @@ try {
   const demo = await sequelize.query<{ total: number }>("SELECT COUNT(*) AS total FROM switches WHERE controleur LIKE '%simulator%'", { type: QueryTypes.SELECT });
   if ((demo[0]?.total ?? 0) > 0) throw new Error('Cette base contient la topologie de démonstration : utiliser une base neuve pour le mode réel.');
   const email = config.ADMIN_EMAIL.toLowerCase();
-  if (!(await User.findOne({ where: { email } }))) {
+  if (process.env.ADMIN_SETUP === 'web') process.stdout.write('Le premier administrateur sera créé depuis l’interface.\n');
+  else if (!(await User.findOne({ where: { email } }))) {
     const hash = await argon2.hash(config.ADMIN_INITIAL_PASSWORD, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
     await User.create({ id: randomUUID(), nom: 'Administrateur', email, role: 'administrateur', etat: 'actif', motDePasseHash: hash, tentativesEchec: 0, tokenVersion: 1, doitChangerMotDePasse: true } as never);
     process.stdout.write(`Compte administrateur créé : ${email} (changement du mot de passe imposé à la première connexion).\n`);

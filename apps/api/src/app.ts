@@ -13,7 +13,7 @@ import { appendAudit } from './audit.js';
 import { digest, hit, refund } from './ratelimit.js';
 import { ACTIVE_STATUSES } from './operation-states.js';
 import { expressRouteKeys, findRoute, isMutation, roleAllows } from './access.js';
-import { config } from './config.js';
+import { config, originAllowed } from './config.js';
 import { sequelize, User } from './db.js';
 import { controllerClient, infraClient, simulatorClient } from './integrations.js';
 import { operationsQueue } from './jobs.js';
@@ -25,6 +25,8 @@ import { loadNetworkModel } from './network-model.js';
 import { registerRollbackRoutes } from './rollback-routes.js';
 import { removesLastAdmin } from './account-rules.js';
 import { registerAuditRoutes } from './audit-routes.js';
+import { registerResourceRoutes } from './resources-routes.js';
+import { registerSetupRoutes } from './setup-routes.js';
 import { registerAccountRoutes } from './accounts-routes.js';
 import { linkThroughputs, registerMetricsRoutes } from './metrics-routes.js';
 import { registerPolicyRoutes } from './policies-routes.js';
@@ -58,8 +60,8 @@ app.use((req, res, next) => {
 });
 app.use((req, res, next) => {
   const origin = req.get('origin');
-  if (origin && origin !== config.APP_BASE_URL) return problem(res, 403, 'FORBIDDEN_ROLE', 'Origine refusée.');
-  if (origin) { res.setHeader('Access-Control-Allow-Origin', config.APP_BASE_URL); res.setHeader('Access-Control-Allow-Credentials', 'true'); res.setHeader('Vary', 'Origin'); }
+  if (origin && !originAllowed(origin)) return problem(res, 403, 'FORBIDDEN_ROLE', 'Origine refusée.');
+  if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Credentials', 'true'); res.setHeader('Vary', 'Origin'); }
   if (req.method === 'OPTIONS') { res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-CSRF-Token,Idempotency-Key,If-Match'); return res.status(204).end(); }
   next();
 });
@@ -68,6 +70,10 @@ app.use('/api/v1', async (req, res, next) => {
     const spec = findRoute(req.method, req.path);
     if (!spec) return problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.');
     if (spec.access === 'public') {
+      if (req.path === '/setup/admin') {
+        const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
+        if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
+      }
       if (req.path === '/auth/login') {
         const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
         if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
@@ -524,6 +530,8 @@ registerMetricsRoutes(api, { problem, selectRows });
 
 registerAuditRoutes(api, { problem, privateKey });
 registerAccountRoutes(api, { problem, userDto });
+registerResourceRoutes(api, { problem });
+registerSetupRoutes(api, { problem, userDto, setSession });
 app.use('/api/v1', api);
 app.use((_req, res) => problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.'));
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {

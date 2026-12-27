@@ -45,6 +45,7 @@ export async function collectMetrics(): Promise<MetricSample | null> {
   const agentUp = infraResult.ok;
   if (controllerUp) await resolveAlert('controller-unreachable'); else await openAlert({ cle: 'controller-unreachable', code: 'CONTROLLER_UNREACHABLE', gravite: 'critique', cibleType: 'controleur', cibleId: 'controleur', message: 'Le contrôleur SDN est injoignable.' });
   if (agentUp) await resolveAlert('agent-unreachable'); else await openAlert({ cle: 'agent-unreachable', code: 'AGENT_UNREACHABLE', gravite: 'critique', cibleType: 'hote', cibleId: 'agent', message: 'L’agent d’infrastructure est injoignable.' });
+  await sequelize.query("UPDATE hotes SET etat=:etat, derniere_vue=IF('en_ligne'=:etat, NOW(3), derniere_vue) WHERE supprime_le IS NULL", { replacements: { etat: agentUp ? 'en_ligne' : 'hors_ligne' } });
   if (!controllerUp || !agentUp || !infraResult.ok || !switchesResult.ok || !linksResult.ok) return null;
   const infra = infraResult.value; const switches = switchesResult.value; const links = linksResult.value;
   const now = Date.now();
