@@ -85,7 +85,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
   while (topology.machines.some((machine) => machine.nom === `vm${machineIndex}`)) machineIndex += 1;
   const createdVmName = `vm${machineIndex}`;
 
-  await page.getByRole('button', { name: /Machines/ }).click();
+  await page.locator('nav').getByRole('button', { name: /Machines/ }).click();
   await page.getByLabel('Nom', { exact: true }).fill(createdVmName);
   await page.locator('#machine-creation select').selectOption(topology.switches.find((item) => item.nom === 's1').id);
   await page.getByRole('button', { name: 'Créer la machine' }).click();
@@ -225,7 +225,7 @@ test('supervise le réseau, crée une machine, applique une politique et vérifi
     expect(removeCrash.status()).toBe(204);
   }
 
-  await page.getByRole('button', { name: /Journal d’audit/ }).click();
+  await page.locator('nav').getByRole('button', { name: /Journal/ }).click();
   await page.getByRole('button', { name: 'Vérifier la chaîne' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Chaîne valide' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('isolation-audit.png'), fullPage: true });

@@ -1,3 +1,4 @@
+import { operationName } from './operation-labels';
 import { useState } from 'react';
 import './flows.css';
 import { api, send } from './http';
@@ -10,7 +11,7 @@ const statutLabel: Record<string, string> = { en_attente: 'En attente', validati
 const errorText: Record<string, string> = { DEPENDENT_OPERATIONS: 'Des opérations plus récentes en dépendent.', OPERATION_NOT_ROLLBACKABLE: 'Cette opération ne peut pas être annulée.', TARGET_BUSY: 'Une opération est déjà en cours sur ces éléments.' };
 
 function PageHeading({ title, description }: { title: string; description: string }): React.JSX.Element {
-  return <div className="page-heading"><div><span className="eyebrow">ACTIVITÉ DU RÉSEAU</span><h1>{title}</h1><p>{description}</p></div></div>;
+  return <div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div></div>;
 }
 
 export function OperationsPage({ operations, canOperate = true }: { operations: Operation[]; canOperate?: boolean }): React.JSX.Element {
@@ -43,13 +44,13 @@ export function OperationsPage({ operations, canOperate = true }: { operations: 
     {message && <p role={message.kind === 'error' ? 'alert' : 'status'} className={`flows-message ${message.kind}`}>{message.text}</p>}
     {preview && <section className="panel flows-form" aria-labelledby="rollback-title">
       <h3 id="rollback-title">Annuler cette opération</h3>
-      <ol className="rollback-plan">{preview.plan.map((step) => <li key={step.operation_id}><b>{step.action}</b> <small>({step.type.replaceAll('_', ' ')} · {step.cible_id.slice(0, 8)})</small></li>)}</ol>
+      <ol className="rollback-plan">{preview.plan.map((step) => <li key={step.operation_id}><b>{step.action}</b> <small>({operationName(step.type)} · {step.cible_id.slice(0, 8)})</small></li>)}</ol>
       {preview.cascade_requise && <><p className="flows-message warn">⚠ {preview.dependantes.length} opération(s) plus récente(s) dépendent de celle-ci et seront annulées d’abord.</p>
         <label className="flows-ack"><input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} /> Je confirme l’annulation en cascade</label></>}
       <div className="flows-actions"><button className="primary-button" disabled={busy || (preview.cascade_requise && !cascade)} onClick={() => void confirm()}>{busy ? 'Annulation…' : 'Confirmer l’annulation'}</button><button className="secondary-button" disabled={busy} onClick={() => setPreview(null)}>Fermer</button></div>
     </section>}
     <div className="panel table-panel"><table><thead><tr><th>Opération</th><th>Cible</th><th>État</th><th>Date</th><th>Action</th></tr></thead><tbody>
-      {operations.map((item) => <tr key={item.id}><td><strong>{item.type.replaceAll('_', ' ')}</strong><small className="mono">{item.id.slice(0, 8)}</small></td><td>{item.cible_type} · {item.cible_id.slice(0, 8)}</td>
+      {operations.map((item) => <tr key={item.id}><td><strong>{operationName(item.type)}</strong><small className="mono">{item.id.slice(0, 8)}</small></td><td>{item.cible_type} · {item.cible_id.slice(0, 8)}</td>
         <td><span className="status-pill">{item.annulee_par_id ? 'Annulée' : statutLabel[item.statut] ?? item.statut}</span>{item.erreur && <small>{typeof item.erreur === 'string' ? item.erreur : item.erreur.detail}</small>}</td>
         <td>{new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(item.cree_le))}</td>
         <td>{rollbackable(item) && <button className="secondary-button" onClick={() => void open(item.id)}>Annuler</button>}</td></tr>)}

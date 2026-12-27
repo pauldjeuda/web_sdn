@@ -37,7 +37,7 @@ export function AuditPage(): React.JSX.Element {
   };
   const field = (name: keyof Filters, label: string, type = 'text'): React.JSX.Element => <label>{label}<input type={type} value={filters[name]} onChange={(e) => setFilters({ ...filters, [name]: e.target.value })} /></label>;
   return <>
-    <div className="page-heading"><div><span className="eyebrow">TRAÇABILITÉ · JOURNAL EN AJOUT SEUL</span><h1>Journal d’audit</h1><p>Chaque action est liée à la précédente par une empreinte : toute altération est détectée.</p></div>
+    <div className="page-heading"><div><h1>Journal d’audit</h1><p>Chaque action est liée à la précédente par une empreinte : toute altération est détectée.</p></div>
       <div className="heading-actions"><button className="secondary-button" disabled={busy} onClick={() => void exportAs('csv')}>Exporter en CSV</button><button className="secondary-button" disabled={busy} onClick={() => void exportAs('json')}>Exporter en JSON</button><button className="primary-button" onClick={() => void verify()}>Vérifier la chaîne</button></div></div>
     {integrity && <p role="status" className={`flows-message ${integrity.valide ? 'ok' : 'error'}`}>{integrity.valide ? `Chaîne valide · ${integrity.total} entrées vérifiées.` : `Chaîne altérée à l’entrée ${integrity.invalide_a ?? '?'}.`}</p>}
     {info && <p role={info.kind === 'error' ? 'alert' : 'status'} className={`flows-message ${info.kind}`}>{info.text}</p>}

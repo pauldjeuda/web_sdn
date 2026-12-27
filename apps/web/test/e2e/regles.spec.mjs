@@ -18,7 +18,7 @@ test('CU5 règle guidée : qui → vers qui → quoi faire, aperçu, brouillon, 
   await page.getByLabel('Mot de passe').fill(process.env.E2E_ADMIN_PASSWORD ?? process.env.ADMIN_INITIAL_PASSWORD);
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await expect(page.getByRole('heading', { name: /Bonjour,/ })).toBeVisible();
-  await page.getByRole('button', { name: /Règles de flux/ }).click();
+  await page.locator('nav').getByRole('button', { name: /Règles/ }).click();
   await expect(page.getByRole('heading', { name: 'Nouvelle règle de circulation' })).toBeVisible();
 
   // Une règle trop large (bloquer tout) est refusée par l'aperçu : la gestion ne doit jamais être coupée (RG5).

@@ -23,7 +23,7 @@ export function ResourcesPage(): React.JSX.Element {
   const missing = data?.items.filter((item) => item.requis && item.etat === 'absent') ?? [];
   const blocked = data?.items.filter((item) => item.requis && (item.etat === 'bloque' || item.etat === 'indisponible')) ?? [];
   return <>
-    <div className="page-heading"><div><span className="eyebrow">PLATEFORME · HÔTE</span><h1>Ressources</h1><p>Tout ce dont le réseau a besoin sur l’hôte : vérifié, téléchargé, configuré et démarré d’ici.</p></div></div>
+    <div className="page-heading"><div><h1>Ressources</h1><p>Tout ce dont le réseau a besoin sur l’hôte : vérifié, téléchargé, configuré et démarré d’ici.</p></div></div>
     {error && <p role="alert" className="flows-message error">{error}</p>}
     {!data ? <p role="status">Vérification de l’hôte…</p> : <>
       {data.mode === 'simulated' && <p className="flows-message" role="note">Mode simulé : ces actions n’ont aucun effet sur la machine.</p>}

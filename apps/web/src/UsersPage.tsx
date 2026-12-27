@@ -25,7 +25,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }): React.J
   const patch = (item: AdminUser, body: Record<string, string>): void => { void run(async () => { await send('PATCH', `/users/${item.id}`, body); setFeedback({ kind: 'ok', text: 'Compte mis à jour.' }); }, 'Modification impossible.'); };
   const remove = (item: AdminUser): void => { setConfirmDelete(null); void run(async () => { await send('DELETE', `/users/${item.id}`); setFeedback({ kind: 'ok', text: `Le compte de ${item.nom} a été supprimé.` }); }, 'Suppression impossible.'); };
   return <>
-    <div className="page-heading"><div><span className="eyebrow">ACCÈS · ADMINISTRATION</span><h1>Utilisateurs</h1><p>Créez les comptes, attribuez les rôles et gérez leur cycle de vie.</p></div></div>
+    <div className="page-heading"><div><h1>Utilisateurs</h1><p>Créez les comptes, attribuez les rôles et gérez leur cycle de vie.</p></div></div>
     {feedback && <p role={feedback.kind === 'error' ? 'alert' : 'status'} className={`flows-message ${feedback.kind}`}>{feedback.text}</p>}
     {secret && <section className="panel flows-form secret-panel" role="alert" aria-labelledby="secret-title">
       <h3 id="secret-title">{secret.titre}</h3>
@@ -33,7 +33,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }): React.J
       <p><code className="secret-value" data-testid="initial-password">{secret.motDePasse}</code></p>
       <div className="flows-actions"><button className="secondary-button" onClick={() => void navigator.clipboard?.writeText(secret.motDePasse)}>Copier</button><button className="primary-button" onClick={() => setSecret(null)}>J’ai transmis le mot de passe</button></div>
     </section>}
-    <section className="panel table-panel"><div className="panel-heading"><div><span className="eyebrow">NOUVEAU COMPTE</span><h2>Inviter un utilisateur</h2></div></div>
+    <section className="panel table-panel"><div className="panel-heading"><div><h2>Inviter un utilisateur</h2></div></div>
       <form className="machine-create-form" onSubmit={create}>
         <label>Nom<input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={100} /></label>
         <label>Adresse e-mail<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>

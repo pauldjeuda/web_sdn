@@ -29,7 +29,7 @@ test('CU9 comptes : création, mot de passe affiché une fois, réinitialisation
   await page.getByRole('button', { name: 'Supprimer définitivement' }).click();
   await expect(page.locator('tr', { hasText: email })).toHaveCount(0);
 
-  await page.locator('nav').getByRole('button', { name: /Journal d’audit/ }).click();
+  await page.locator('nav').getByRole('button', { name: /Journal/ }).click();
   await expect(page.getByRole('heading', { name: 'Journal d’audit', level: 1 })).toBeVisible();
   await page.getByLabel('Action (début)').fill('user.deleted');
   await page.getByRole('button', { name: 'Filtrer' }).click();
