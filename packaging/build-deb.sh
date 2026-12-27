@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Construit le paquet Debian « sdn-platform » (interface web, API, worker, contrôleur, agent, scripts d'installation).
-# Usage : bash packaging/build-deb.sh [--no-build]   → dist-deb/sdn-platform_<version>_all.deb
+# Usage : bash packaging/build-deb.sh [--no-build]   → dist-deb/sdn-platform_<version>_amd64.deb
 # Prérequis : npm ci déjà fait, dpkg-deb. Le paquet ne contient AUCUN secret : .env, clés et certificats sont exclus.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ROOT=$PWD
 VERSION=$(node -p "require('./package.json').version")
+# En CI, chaque construction a une version croissante : installer un paquet plus récent déclenche bien la mise à jour.
+[[ -z ${GITHUB_RUN_NUMBER:-} ]] || VERSION=$VERSION+ci$GITHUB_RUN_NUMBER
+NODE_VERSION=24.22.2
+NODE_SHA256=48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75
 OUT=$ROOT/dist-deb
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
@@ -36,6 +40,7 @@ for pkg in shared netmodel; do
 done
 cp -a apps/api/dist apps/api/package.json "$P/apps/api/"
 cp package.json "$P/package.json"
+echo "$VERSION" >"$P/VERSION"
 cp -a apps/web/dist "$P/web"
 cp apps/web/nginx.conf.template "$P/nginx.conf.template"
 cp .env.example "$P/env.example"
@@ -56,16 +61,27 @@ cp -a deploy/systemd "$H/deploy/systemd"
 install -D -m 0755 packaging/sdnctl "$PKG/usr/sbin/sdnctl"
 install -D -m 0644 packaging/systemd/sdn-api.service "$PKG/lib/systemd/system/sdn-api.service"
 install -D -m 0644 packaging/systemd/sdn-worker.service "$PKG/lib/systemd/system/sdn-worker.service"
+install -D -m 0644 packaging/systemd/sdn-helper.service "$PKG/lib/systemd/system/sdn-helper.service"
+install -D -m 0644 packaging/systemd/sdn-firstboot.service "$PKG/lib/systemd/system/sdn-firstboot.service"
+install -D -m 0644 packaging/atelier-sdn.desktop "$PKG/usr/share/applications/atelier-sdn.desktop"
+
+# Node embarqué : Ubuntu 24.04 ne fournit que Node 18. Version et empreinte figées.
+NODE_NAME=node-v$NODE_VERSION-linux-x64
+curl -fsSL --retry 3 -o "$STAGE/node.tar.xz" "https://nodejs.org/dist/v$NODE_VERSION/$NODE_NAME.tar.xz"
+echo "$NODE_SHA256  $STAGE/node.tar.xz" | sha256sum -c - >/dev/null
+tar -xJf "$STAGE/node.tar.xz" -C "$STAGE" "$NODE_NAME/bin/node" "$NODE_NAME/LICENSE"
+install -D -m 0755 "$STAGE/$NODE_NAME/bin/node" "$PKG/opt/sdn/node/bin/node"
+install -m 0644 "$STAGE/$NODE_NAME/LICENSE" "$PKG/opt/sdn/node/LICENSE"
 install -d "$PKG/usr/share/doc/sdn-platform"
-cp docs/RECETTE-REELLE.md docs/PENDING-REAL-ENV.md docs/runbook-real-env.md "$PKG/usr/share/doc/sdn-platform/"
+cp docs/INSTALLATION.md docs/RECETTE-REELLE.md docs/PENDING-REAL-ENV.md docs/runbook-real-env.md "$PKG/usr/share/doc/sdn-platform/"
 cp README.md "$PKG/usr/share/doc/sdn-platform/README.md"
 
 sed "s/@VERSION@/$VERSION/" packaging/debian/control.in >"$PKG/DEBIAN/control"
 for script in postinst prerm postrm; do install -m 0755 "packaging/debian/$script" "$PKG/DEBIAN/$script"; done
 
 # Garde-fou : le serveur et le worker doivent pouvoir charger toutes leurs dépendances depuis l'arbre du paquet.
-(cd "$P/apps/api" && node --input-type=module -e "
-for (const file of ['server', 'worker', 'migrate', 'bootstrap-real']) {
+(cd "$P/apps/api" && "$PKG/opt/sdn/node/bin/node" --input-type=module -e "
+for (const file of ['server', 'worker', 'migrate', 'bootstrap-real', 'helper']) {
   const text = (await import('node:fs')).readFileSync('dist/' + file + '.js', 'utf8');
   for (const m of text.matchAll(/from '([^'./][^']*)'/g)) { try { await import(import.meta.resolve(m[1])); } catch (e) { if (e.code === 'ERR_MODULE_NOT_FOUND' || e.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') { console.error('Dépendance introuvable dans le paquet :', m[1], '(' + file + ')'); process.exit(1); } } }
 }") || { echo "ERREUR : dépendances d'exécution manquantes dans le paquet." >&2; exit 1; }
@@ -78,5 +94,5 @@ SIZE=$(du -sk "$PKG" | cut -f1)
 echo "Installed-Size: $SIZE" >>"$PKG/DEBIAN/control"
 mkdir -p "$OUT"
 find "$PKG" -type d -exec chmod 0755 {} +
-dpkg-deb --root-owner-group -Zxz --build "$PKG" "$OUT/sdn-platform_${VERSION}_all.deb" >/dev/null
-echo "Paquet : $OUT/sdn-platform_${VERSION}_all.deb ($(du -h "$OUT/sdn-platform_${VERSION}_all.deb" | cut -f1))"
+dpkg-deb --root-owner-group -Zxz --build "$PKG" "$OUT/sdn-platform_${VERSION}_amd64.deb" >/dev/null
+echo "Paquet : $OUT/sdn-platform_${VERSION}_amd64.deb ($(du -h "$OUT/sdn-platform_${VERSION}_amd64.deb" | cut -f1))"

@@ -5,7 +5,12 @@ if [ "$1" = configure ]; then
   getent passwd sdn-platform >/dev/null || useradd --system --home-dir /var/lib/sdn/platform --no-create-home --shell /usr/sbin/nologin --groups sdn sdn-platform
   install -d -m 0750 -o root -g sdn /etc/sdn
   install -d -m 0750 -o sdn-platform -g sdn-platform /var/lib/sdn/platform
-  command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
-  echo "Atelier SDN installé. Étape suivante : sudo sdnctl setup"
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    systemctl enable sdn-firstboot.service >/dev/null 2>&1 || true
+    # En arrière-plan : la configuration continue après la fin de l'installation du paquet.
+    systemctl restart --no-block sdn-firstboot.service || true
+  fi
+  echo "Atelier SDN installé. La configuration continue seule : ouvrir https://localhost:8443 sur cette machine."
 fi
 exit 0

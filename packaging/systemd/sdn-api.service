@@ -10,7 +10,7 @@ Group=sdn-platform
 SupplementaryGroups=sdn
 WorkingDirectory=/opt/sdn/platform/apps/api
 EnvironmentFile=/etc/sdn/platform.env
-ExecStart=/bin/sh -c 'ADAPTER_TOKEN="$(cat /etc/sdn/adapter.token)" exec node dist/server.js'
+ExecStart=/bin/sh -c 'ADAPTER_TOKEN="$(cat /etc/sdn/adapter.token)" exec /opt/sdn/node/bin/node dist/server.js'
 Restart=on-failure
 RestartSec=3
 UMask=0077

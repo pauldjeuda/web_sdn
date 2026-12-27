@@ -6,6 +6,12 @@ set -euo pipefail
 SDN_HOME=${SDN_HOME:-/opt/sdn}
 ETC=${SDN_ETC:-/etc/sdn}
 PLATFORM=$SDN_HOME/platform
+NODE=$SDN_HOME/node/bin/node
+INSTALLED=$ETC/.installe
+PROGRESS=$PLATFORM/web/installation.json
+AUTO=0
+STAGE=0
+STAGE_LABEL="Préparation"
 HYP=$SDN_HOME/hypervisor
 ENV_FILE=$ETC/platform.env
 SYSTEMCTL=${SDN_SYSTEMCTL:-systemctl}
@@ -16,13 +22,19 @@ INSTALL_ARGS=${SDN_INSTALL_ARGS:-}
 CONTROLLER_PORT=8081
 AGENT_PORT=8444
 HYPERVISOR_UNITS=(openvswitch-switch libvirtd sdn-controller sdn-agent)
-PLATFORM_UNITS=(mysql redis-server nginx sdn-api sdn-worker)
+PLATFORM_UNITS=(mysql redis-server nginx sdn-helper sdn-api sdn-worker)
 
 say() { printf '[sdnctl] %s\n' "$*"; }
 die() { printf '[sdnctl] ERREUR : %s\n' "$*" >&2; exit 1; }
 need_root() { [[ $EUID -eq 0 || ${SDN_ALLOW_NON_ROOT:-0} == 1 ]] || die "exécuter avec sudo."; }
 secret() { openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-40; }
 unit_ctl() { [[ ${SDN_NO_SYSTEMD:-0} == 1 ]] && { say "(systemd ignoré) $SYSTEMCTL $*"; return 0; }; "$SYSTEMCTL" "$@"; }
+
+# Progression publiée pour l'interface (servie par nginx avant même que l'API existe). Jamais de secret ici.
+publish() { local error=${1:-null}; printf '{"etape":%d,"total":6,"message":"%s","erreur":%s}\n' "$STAGE" "$STAGE_LABEL" "$error" >"$PROGRESS.tmp" && chmod 0644 "$PROGRESS.tmp" && mv "$PROGRESS.tmp" "$PROGRESS"; }
+stage() { STAGE=$1; STAGE_LABEL=$2; say "$1/6 $2"; publish; }
+on_exit() { local code=$?; if [[ $code -ne 0 ]]; then publish "\"L'étape « $STAGE_LABEL » a échoué.\"" || true; fi; return "$code"; }
+package_version() { cat "$PLATFORM/VERSION"; }
 
 setup() {
   need_root
@@ -32,6 +44,7 @@ setup() {
     case $1 in
       --host) shift; host=${1:?--host attend un nom}; ;;
       --admin-email) shift; admin_email=${1:?--admin-email attend une adresse}; ;;
+      --auto) AUTO=1 ;;
       *) die "option inconnue : $1" ;;
     esac
     shift
@@ -39,10 +52,32 @@ setup() {
   [[ $host =~ ^[A-Za-z0-9._-]+$ ]] || die "nom d'hôte invalide"
   [[ $DB_NAME =~ ^[a-z][a-z0-9_]{1,30}$ ]] || die "SDN_DB_NAME invalide"
   [[ $admin_email =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || die "adresse de l'administrateur invalide"
-  [[ -f $ENV_FILE ]] && die "$ENV_FILE existe déjà : installation déjà faite. Utiliser « sdnctl status ». Pour repartir de zéro, voir « sdnctl help »."
+  host=${host,,}
+  [[ $AUTO -eq 0 && -f $ENV_FILE ]] && die "$ENV_FILE existe déjà : installation déjà faite. Utiliser « sdnctl status ». Pour repartir de zéro, voir « sdnctl help »."
   install -d -m 0750 -o root -g sdn "$ETC"
 
-  say "1/6 certificats mTLS (autorité, plateforme, agent, contrôleur)"
+  trap on_exit EXIT
+  stage 1 "Interface web et certificat HTTPS"
+  install -d -m 0750 -o root -g root "$ETC/tls"
+  if [[ ! -f $ETC/tls/server.crt ]]; then
+    local san="DNS:$host,DNS:localhost,IP:127.0.0.1"
+    [[ $host == *.* ]] || san+=",DNS:$host.local"
+    local ip; for ip in $(hostname -I 2>/dev/null); do [[ $ip =~ ^[0-9.]+$ ]] && san+=",IP:$ip"; done
+    openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout "$ETC/tls/server.key" -out "$ETC/tls/server.crt" -subj "/CN=$host" -addext "subjectAltName=$san" >/dev/null 2>&1
+    chmod 0600 "$ETC/tls/server.key"
+  fi
+
+  # shellcheck disable=SC2016
+  sed -e 's#/usr/share/nginx/html#'"$PLATFORM"'/web#' \
+      -e 's#/etc/nginx/certs/#'"$ETC"'/tls/#' \
+      -e '/resolver 127.0.0.11/d' \
+      -e 's#set \$api_server http://api:3000;#set $api_server http://127.0.0.1:3000;#' \
+      -e 's#\${PUBLIC_HTTPS_PORT}#8443#' "$PLATFORM/nginx.conf.template" >/etc/nginx/conf.d/sdn.conf
+  if [[ ${SDN_SKIP_NGINX_TEST:-0} != 1 ]]; then nginx -t 2>&1 || die "configuration nginx invalide (voir ci-dessus ; /etc/nginx/conf.d/sdn.conf)"; fi
+  unit_ctl enable --now nginx || true
+  unit_ctl reload nginx || true
+
+  stage 2 "Certificats internes"
   local pki=$ETC/pki-private mtls=$ETC/platform-mtls
   if [[ ! -f $pki/ca.crt ]]; then
     (umask 077; SDN_CERT_HOSTS="$host,127.0.0.1" bash "$HYP/scripts/real/gen-certs.sh" "$pki" >/dev/null)
@@ -51,27 +86,23 @@ setup() {
   install -m 0644 "$pki/ca.crt" "$pki/platform.crt" "$mtls/"
   install -m 0640 -o root -g sdn-platform "$pki/platform.key" "$mtls/platform.key"
 
-  say "2/6 services de l'hyperviseur (Open vSwitch, libvirt, contrôleur os-ken, agent)"
+  stage 3 "Open vSwitch, libvirt, contrôleur et agent"
   # shellcheck disable=SC2086
   bash "$HYP/scripts/real/install-all.sh" $INSTALL_ARGS --certs "$pki"
   sed -i "s#^CONTROLLER_REST_PORT=.*#CONTROLLER_REST_PORT=$CONTROLLER_PORT#" "$ETC/controller.env"
   sed -i "s#^AGENT_PORT=.*#AGENT_PORT=$AGENT_PORT#" "$ETC/agent.env"
   # Hôte unique : les adaptateurs ne sont joignables que depuis la machine (en plus du mTLS et du jeton).
   sed -i "s#^CONTROLLER_REST_HOST=.*#CONTROLLER_REST_HOST=127.0.0.1#" "$ETC/controller.env"
+  sed -i "s#^CONTROLLER_OFP_HOST=.*#CONTROLLER_OFP_HOST=127.0.0.1#" "$ETC/controller.env"
   sed -i "s#^AGENT_HOST=.*#AGENT_HOST=127.0.0.1#" "$ETC/agent.env"
   grep -q "^CONTROLLER_REST_PORT=$CONTROLLER_PORT" "$ETC/controller.env" || die "port du contrôleur non appliqué dans $ETC/controller.env"
   grep -q "^AGENT_PORT=$AGENT_PORT" "$ETC/agent.env" || die "port de l'agent non appliqué dans $ETC/agent.env"
   for unit in "${HYPERVISOR_UNITS[@]}"; do unit_ctl enable --now "$unit" || say "avertissement : $unit n'a pas démarré (voir journalctl -u $unit)"; done
+  # Leur configuration vient d'être écrite : un service déjà lancé garderait l'ancienne.
+  each_unit restart sdn-controller sdn-agent
 
-  say "3/6 certificat HTTPS de l'interface web (auto-signé : à remplacer par le vôtre en production)"
-  install -d -m 0750 -o root -g root "$ETC/tls"
-  if [[ ! -f $ETC/tls/server.crt ]]; then
-    local san="DNS:$host,DNS:localhost,IP:127.0.0.1"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout "$ETC/tls/server.key" -out "$ETC/tls/server.crt" -subj "/CN=$host" -addext "subjectAltName=$san" >/dev/null 2>&1
-    chmod 0600 "$ETC/tls/server.key"
-  fi
-
-  say "4/6 base de données MySQL et configuration (secrets aléatoires, jamais affichés)"
+  stage 4 "Base de données et configuration"
+  unit_ctl enable --now mysql redis-server || true
   local db_app db_mig admin_pw
   db_app=$(secret); db_mig=$(secret); admin_pw=$(secret)
   # shellcheck disable=SC2086
@@ -85,10 +116,16 @@ GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '${DB_NAME}_migrator'@'%' WITH GRANT O
 SQL
   [[ -f $ETC/jwt.key ]] || { (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$ETC/jwt.key" 2>/dev/null); openssl pkey -in "$ETC/jwt.key" -pubout -out "$ETC/jwt.pub" 2>/dev/null; }
   chown root:sdn-platform "$ETC/jwt.key" "$ETC/jwt.pub"; chmod 0640 "$ETC/jwt.key"; chmod 0644 "$ETC/jwt.pub"
+  local origins="https://$host:8443" addr
+  [[ $host == *.* ]] || origins+=",https://$host.local:8443"
+  for addr in $(hostname -I 2>/dev/null); do [[ $addr =~ ^[0-9.]+$ ]] && origins+=",https://$addr:8443"; done
   (
     umask 027
     sed -e 's#^NODE_ENV=.*#NODE_ENV=production#' \
-        -e "s#^APP_BASE_URL=.*#APP_BASE_URL=https://$host:8443#" \
+        -e "s#^APP_BASE_URL=.*#APP_BASE_URL=https://localhost:8443#" \
+        -e "s#^APP_EXTRA_ORIGINS=.*#APP_EXTRA_ORIGINS=$origins#" \
+        -e 's#^API_HOST=.*#API_HOST=127.0.0.1#' \
+        -e 's#^RESOURCES_AUTO_PREPARE=.*#RESOURCES_AUTO_PREPARE=true#' \
         -e 's#^DB_HOST=.*#DB_HOST=127.0.0.1#' \
         -e 's#^DB_ALLOW_PUBLIC_KEY_RETRIEVAL=.*#DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true#' \
         -e "s#^DB_NAME=.*#DB_NAME=$DB_NAME#" \
@@ -110,28 +147,57 @@ SQL
         -e "s#^ADMIN_INITIAL_PASSWORD=.*#ADMIN_INITIAL_PASSWORD=$admin_pw#" \
         "$PLATFORM/env.example" >"$ENV_FILE"
     printf 'ADAPTER_CA_PATH=%s\nADAPTER_CERT_PATH=%s\nADAPTER_KEY_PATH=%s\nREAL_HOST_NAME=%s\nREAL_AGENT_PORT=%s\n' "$mtls/ca.crt" "$mtls/platform.crt" "$mtls/platform.key" "${host%%.*}" "$AGENT_PORT" >>"$ENV_FILE"
+    [[ $AUTO -eq 0 ]] || echo "ADMIN_SETUP=web" >>"$ENV_FILE"
   )
   chown root:sdn-platform "$ENV_FILE"; chmod 0640 "$ENV_FILE"
 
-  say "5/6 migrations et compte administrateur"
-  as_platform node dist/migrate.js
-  as_platform node dist/bootstrap-real.js
+  stage 5 "Préparation des données"
+  migrate
+  as_platform "$NODE" dist/bootstrap-real.js
 
-  say "6/6 interface web (nginx) et services de la plateforme"
-  # shellcheck disable=SC2016
-  sed -e 's#/usr/share/nginx/html#'"$PLATFORM"'/web#' \
-      -e 's#/etc/nginx/certs/#'"$ETC"'/tls/#' \
-      -e '/resolver 127.0.0.11/d' \
-      -e 's#set \$api_server http://api:3000;#set $api_server http://127.0.0.1:3000;#' \
-      -e 's#\${PUBLIC_HTTPS_PORT}#8443#' "$PLATFORM/nginx.conf.template" >/etc/nginx/conf.d/sdn.conf
-  if [[ ${SDN_SKIP_NGINX_TEST:-0} != 1 ]]; then nginx -t 2>&1 || die "configuration nginx invalide (voir ci-dessus ; /etc/nginx/conf.d/sdn.conf)"; fi
+  stage 6 "Démarrage de la plateforme"
   for unit in "${PLATFORM_UNITS[@]}"; do unit_ctl enable --now "$unit" || say "avertissement : $unit n'a pas démarré"; done
   unit_ctl reload nginx || true
+  each_unit restart sdn-helper sdn-api sdn-worker
 
-  say "Installation terminée. Interface : https://$host:8443"
+  package_version >"$INSTALLED"
+  rm -f "$PROGRESS"
+  say "Installation terminée. Interface : https://$host:8443 (sur cet hôte : https://localhost:8443)"
+  if [[ $AUTO -eq 1 ]]; then say "Le premier administrateur se crée depuis l'interface, sur cet hôte."; return 0; fi
   say "Compte administrateur : $admin_email — mot de passe initial (affiché UNE seule fois, à changer à la première connexion) :"
   printf '%s\n' "$admin_pw"
-  say "Suite : sdnctl check, puis docs/RECETTE-REELLE.md (§ 4 : image de machine)."
+}
+
+# Le journal d'audit est protégé par des déclencheurs ; MySQL n'en autorise la création par un compte non administrateur
+# que si ce réglage est actif : il l'est seulement le temps des migrations, puis revient à sa valeur d'origine.
+# shellcheck disable=SC2086
+migrate() {
+  local previous code=0
+  previous=$($MYSQL_CMD -N -e 'SELECT @@GLOBAL.log_bin_trust_function_creators')
+  $MYSQL_CMD -e 'SET GLOBAL log_bin_trust_function_creators=1'
+  as_platform "$NODE" dist/migrate.js || code=$?
+  $MYSQL_CMD -e "SET GLOBAL log_bin_trust_function_creators=${previous:-0}"
+  return "$code"
+}
+
+# Appelé par sdn-firstboot.service après l'installation ou la mise à jour du paquet, puis à chaque démarrage.
+auto() {
+  need_root
+  if [[ ! -f $INSTALLED ]]; then
+    # Installation faite avant l'existence du marqueur, ou à la main : ne jamais régénérer ses secrets.
+    if [[ -f $ENV_FILE ]] && ! grep -q '^ADMIN_SETUP=web' "$ENV_FILE"; then package_version >"$INSTALLED"; return 0; fi
+    setup --auto; return 0
+  fi
+  [[ $(cat "$INSTALLED") == "$(package_version)" ]] && return 0
+  say "mise à jour des données vers la version $(package_version)"
+  migrate
+  local svc
+  for svc in agent controller; do
+    "$SDN_HOME/$svc-venv/bin/pip" install --quiet --disable-pip-version-check "$HYP/services/$svc"
+    "$SDN_HOME/$svc-venv/bin/pip" install --quiet --disable-pip-version-check --force-reinstall --no-deps "$HYP/services/$svc"
+  done
+  each_unit restart sdn-controller sdn-agent sdn-helper sdn-api sdn-worker
+  package_version >"$INSTALLED"
 }
 
 # shellcheck disable=SC1090,SC2016
@@ -141,7 +207,7 @@ as_platform() {
   if [[ ${SDN_ALLOW_NON_ROOT:-0} == 1 || ${SDN_RUN_AS_ROOT:-0} == 1 ]]; then
     (cd "$PLATFORM/apps/api" && set -a && . "$ENV_FILE" && set +a && ADAPTER_TOKEN="$(cat "$ETC/adapter.token")" "$@")
   else
-    (cd "$PLATFORM/apps/api" && runuser -u "$user" -g sdn-platform -G sdn -- "${runner[@]}" bash -c 'set -a; . "$0"; set +a; ADAPTER_TOKEN="$(cat "$1")"; export ADAPTER_TOKEN; shift 2; exec "$@"' "$ENV_FILE" "$ETC/adapter.token" "$@")
+    (cd "$PLATFORM/apps/api" && runuser -u "$user" -g sdn-platform -G sdn -- "${runner[@]}" bash -c 'set -a; . "$0"; set +a; ADAPTER_TOKEN="$(cat "$1")"; export ADAPTER_TOKEN; shift; exec "$@"' "$ENV_FILE" "$ETC/adapter.token" "$@")
   fi
 }
 
@@ -164,14 +230,15 @@ check() {
 # shellcheck disable=SC1090
 contract() {
   need_root
-  (cd "$PLATFORM" && set -a && . "$ENV_FILE" && set +a && ADAPTER_TOKEN="$(cat "$ETC/adapter.token")" CONTROLLER_URL=https://127.0.0.1:$CONTROLLER_PORT INFRA_URL=https://127.0.0.1:$AGENT_PORT CONTRACT_MUTATE=1 node tools/contract-check.js)
+  (cd "$PLATFORM" && set -a && . "$ENV_FILE" && set +a && ADAPTER_TOKEN="$(cat "$ETC/adapter.token")" CONTROLLER_URL=https://127.0.0.1:$CONTROLLER_PORT INFRA_URL=https://127.0.0.1:$AGENT_PORT CONTRACT_MUTATE=1 "$NODE" tools/contract-check.js)
 }
 
 case "${1:-help}" in
   setup) shift; setup "$@" ;;
-  start) need_root; each_unit start "${HYPERVISOR_UNITS[@]}" mysql redis-server nginx sdn-api sdn-worker ;;
-  stop) need_root; each_unit stop sdn-worker sdn-api sdn-agent sdn-controller ;;
-  restart) need_root; each_unit restart sdn-controller sdn-agent sdn-api sdn-worker ;;
+  auto) auto ;;
+  start) need_root; each_unit start "${HYPERVISOR_UNITS[@]}" mysql redis-server nginx sdn-helper sdn-api sdn-worker ;;
+  stop) need_root; each_unit stop sdn-worker sdn-api sdn-helper sdn-agent sdn-controller ;;
+  restart) need_root; each_unit restart sdn-controller sdn-agent sdn-helper sdn-api sdn-worker ;;
   status) status ;;
   check) check ;;
   contract) contract ;;
