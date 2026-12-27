@@ -5,6 +5,8 @@ import { PoliciesPage } from './PoliciesPage';
 import { OperationsPage } from './OperationsPage';
 import { UsersPage } from './UsersPage';
 import { AuditPage } from './AuditPage';
+import { ResourcesPage } from './ResourcesPage';
+import { CreateAdmin, InstallingScreen, readSetup, type SetupState } from './SetupScreens';
 import { TopologyEditor, type EditorTopology } from './TopologyEditor';
 
 type User = { id: string; nom: string; email: string; role: 'observateur' | 'operateur' | 'administrateur'; doit_changer_mot_de_passe: boolean };
@@ -17,13 +19,14 @@ type Operation = { id: string; type: string; cible_type: string; cible_id: strin
 type PortMetric = { dpid: string; port_no: number; switch_nom: string; port_nom: string; rx_bps: number; tx_bps: number; rx_errors: number; tx_errors: number; cible: { type: string; id: string; nom: string } | null };
 type LinkMetric = { id: string; a: string | null; b: string | null; mesure: boolean; a_vers_b_bps: number | null; b_vers_a_bps: number | null; total_bps: number | null };
 type MachineInput = { hote_id: string; switch_id: string; nom: string; vcpu: number; memoire_mo: number; disque_go: number; image: string };
-type Page = 'dashboard' | 'topology' | 'machines' | 'flows' | 'policies' | 'operations' | 'monitoring' | 'users' | 'audit' | 'profile';
+type Page = 'dashboard' | 'topology' | 'machines' | 'flows' | 'policies' | 'operations' | 'monitoring' | 'users' | 'audit' | 'resources' | 'profile';
 const navigation: Array<{ page: Page; label: string; icon: string; roles?: User['role'][] }> = [
   { page: 'dashboard', label: 'Vue d’ensemble', icon: '◫' }, { page: 'topology', label: 'Topologie', icon: '⌘' },
   { page: 'machines', label: 'Machines', icon: '▤' }, { page: 'flows', label: 'Règles de flux', icon: '⇄' },
   { page: 'policies', label: 'Modèles', icon: '◈' }, { page: 'operations', label: 'Opérations', icon: '◷', roles: ['operateur', 'administrateur'] },
   { page: 'monitoring', label: 'Supervision', icon: '⌁' }, { page: 'users', label: 'Utilisateurs', icon: '♙', roles: ['administrateur'] },
   { page: 'audit', label: 'Journal d’audit', icon: '≋', roles: ['administrateur'] },
+  { page: 'resources', label: 'Ressources', icon: '⬡', roles: ['administrateur'] },
 ];
 
 async function mutate<T>(path: string, body: unknown): Promise<T> { return send<T>('POST', path, body); }
@@ -42,10 +45,21 @@ function App(): React.JSX.Element {
   const [realtime, setRealtime] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [setup, setSetup] = useState<SetupState>({ kind: 'ready' });
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('sdn-theme', theme); }, [theme]);
   useEffect(() => {
-    void api<{ user: User }>('/auth/me').then((result) => setUser(result.user)).catch(() => setUser(null)).finally(() => setLoading(false));
+    void api<{ user: User }>('/auth/me').then((result) => setUser(result.user)).catch(async () => { setUser(null); setSetup(await readSetup()); }).finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (setup.kind !== 'installing') return;
+    const timer = window.setInterval(() => { void readSetup().then(setSetup); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [setup.kind]);
+  // Mode réel, première visite : si l'hôte n'est pas prêt, l'administrateur arrive directement sur les ressources à mettre en place.
+  useEffect(() => {
+    if (user?.role !== 'administrateur' || user.doit_changer_mot_de_passe) return;
+    void api<{ mode: string; pret: boolean }>('/resources').then((result) => { if (result.mode !== 'simulated' && !result.pret) setPage('resources'); }).catch(() => undefined);
+  }, [user]);
   useEffect(() => {
     if (!user) return;
     const refresh = (): void => {
@@ -118,6 +132,8 @@ function App(): React.JSX.Element {
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, []);
   if (loading) return <div className="loading-screen"><span className="brand-mark">S</span><div className="skeleton-line" /></div>;
+  if (!user && setup.kind === 'installing') return <InstallingScreen state={setup} />;
+  if (!user && setup.kind === 'create') return <CreateAdmin<User> local={setup.local} onDone={(created) => { setSetup({ kind: 'ready' }); setUser(created); }} />;
   if (!user) return <Login onLogin={setUser} />;
   if (user.doit_changer_mot_de_passe) return <ChangePassword user={user} onDone={setUser} />;
   const permitted = navigation.filter((item) => !item.roles || item.roles.includes(user.role));
@@ -136,7 +152,7 @@ function App(): React.JSX.Element {
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb"><span>Réseau</span><b>›</b><strong>{navigation.find((item) => item.page === page)?.label ?? 'Profil'}</strong></div><div className="topbar-actions"><button className="search-shortcut" onClick={() => setShowCommand(true)}><span>⌕</span> Rechercher <kbd>⌘ K</kbd></button><span className="connection"><i className="live-dot" /> En direct</span><button className="icon-button" aria-label="Changer de thème" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '☾' : '☼'}</button><button className="avatar top-avatar" title={`${user.nom} · ${roleLabel}`}>{user.nom.slice(0, 1)}</button></div></header>
-      <section className="page-content">{!topology || !summary ? <DataState failed={loadFailed} /> : <PageContent userId={user.id} metricsTick={metricsTick} onTopologyChanged={() => void api<Topology>('/topology').then(setTopology).catch(() => undefined)} page={page} topology={topology} summary={summary} role={user.role} name={user.nom} operations={operations} metricsHistory={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} onReconcile={onReconcile} onFixDrift={onFixDrift} onNavigate={setPage} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} />}</section>
+      <section className="page-content">{page === 'resources' ? <ResourcesPage /> : !topology || !summary ? <DataState failed={loadFailed} /> : <PageContent userId={user.id} metricsTick={metricsTick} onTopologyChanged={() => void api<Topology>('/topology').then(setTopology).catch(() => undefined)} page={page} topology={topology} summary={summary} role={user.role} name={user.nom} operations={operations} metricsHistory={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} onReconcile={onReconcile} onFixDrift={onFixDrift} onNavigate={setPage} onCreateMachine={onCreateMachine} onMachineState={onMachineState} onProbe={onProbe} />}</section>
     </main>
     {showCommand && <div className="command-overlay" role="presentation" onClick={() => setShowCommand(false)}><div className="command-box" role="dialog" aria-modal="true" aria-label="Palette de commandes" onClick={(event) => event.stopPropagation()}><div className="command-search">⌕<input autoFocus placeholder="Aller à une page ou une action…" /></div>{permitted.map((item) => <button key={item.page} onClick={() => { setPage(item.page); setShowCommand(false); }}><span>{item.icon}</span>{item.label}<kbd>Entrée</kbd></button>)}<div className="command-footer">↑ ↓ naviguer <span>ESC fermer</span></div></div></div>}
   </div>;
@@ -168,8 +184,8 @@ function PageContent({ userId, metricsTick, page, onTopologyChanged, topology, s
   if (page === 'monitoring') return <MonitoringPage tick={metricsTick} summary={summary} metrics={metricsHistory} alerts={alerts} reconciliation={reconciliation} realtime={realtime} canOperate={role !== 'observateur'} onReconcile={onReconcile} onFixDrift={onFixDrift} />;
   if (page === 'users') return <UsersPage currentUserId={userId} />;
   if (page === 'audit') return <AuditPage />;
-  const labels: Record<Exclude<Page, 'dashboard'|'topology'|'machines'>, string> = { flows: 'Règles de circulation', policies: 'Modèles de politiques', operations: 'Opérations', monitoring: 'Supervision du réseau', users: 'Utilisateurs', audit: 'Journal d’audit', profile: 'Votre profil' };
-  const descriptions: Record<Exclude<Page, 'dashboard'|'topology'|'machines'>, string> = { flows: 'Définissez et prévisualisez les règles OpenFlow de votre réseau.', policies: 'Appliquez une politique réseau à partir de modèles prêts à l’emploi.', operations: 'Suivez les changements demandés et leur retour arrière.', monitoring: 'Surveillez les débits, les équipements et les alertes.', users: 'Gérez les comptes et les rôles de la plateforme.', audit: 'Consultez les actions et vérifiez l’intégrité du journal.', profile: 'Gérez votre session et vos préférences.' };
+  const labels: Record<Exclude<Page, 'dashboard'|'topology'|'machines'>, string> = { flows: 'Règles de circulation', policies: 'Modèles de politiques', operations: 'Opérations', monitoring: 'Supervision du réseau', users: 'Utilisateurs', audit: 'Journal d’audit', resources: 'Ressources', profile: 'Votre profil' };
+  const descriptions: Record<Exclude<Page, 'dashboard'|'topology'|'machines'>, string> = { flows: 'Définissez et prévisualisez les règles OpenFlow de votre réseau.', policies: 'Appliquez une politique réseau à partir de modèles prêts à l’emploi.', operations: 'Suivez les changements demandés et leur retour arrière.', monitoring: 'Surveillez les débits, les équipements et les alertes.', users: 'Gérez les comptes et les rôles de la plateforme.', audit: 'Consultez les actions et vérifiez l’intégrité du journal.', resources: 'Vérifiez et installez les ressources de l’hôte.', profile: 'Gérez votre session et vos préférences.' };
   const label = labels[page as keyof typeof labels] ?? 'Espace de travail';
   return <><PageHeading eyebrow="ATELIER SDN" title={label} description={descriptions[page as keyof typeof descriptions]} /><div className="feature-placeholder"><span className="placeholder-icon">✦</span><h3>Votre réseau, prêt à évoluer.</h3><p>Cette section est reliée au socle de supervision. Les workflows complets sont en cours d’implémentation.</p><button className="secondary-button" onClick={() => onNavigate('topology')}>Voir la topologie <span>→</span></button></div></>;
 }
