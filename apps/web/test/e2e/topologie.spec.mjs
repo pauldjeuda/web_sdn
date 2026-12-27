@@ -57,7 +57,7 @@ test('construit un réseau à la souris : palette, câbles, réglages, rebranche
   const name = `e2e-${randomBytes(3).toString('hex')}`; createdName = name;
   await stableBox(node('switch', 's3'));
   const area = await page.locator('.map-canvas').boundingBox();
-  const drop = { x: area.width * 0.3, y: area.height * 0.85 };
+  const drop = { x: area.width * 0.6, y: area.height * 0.75 };
   await page.getByRole('toolbar').getByRole('button', { name: /^Switch/ }).dragTo(page.locator('.map-canvas'), { targetPosition: drop });
   await panel.getByLabel('Nom').fill(name);
   await panel.getByRole('button', { name: 'Ajouter au réseau' }).click();

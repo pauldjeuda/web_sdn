@@ -2,7 +2,7 @@
 :root { font-family: 'Outfit Variable', sans-serif; font-size: 15px; line-height: 1.4; color: var(--text); text-rendering: optimizeLegibility;
   --desk: #d6d0c8; --bg: #f4f1ec; --elev: #ffffff; --glass: #ffffff; --surface: #ffffff; --sand: #d3c7b6; --ink: #22242c; --border: rgba(60, 50, 35, .13);
   --text: #1f2027; --muted: #655f56; --brand: #1f2027; --yellow: #ffd23a; --yellow-deep: #efb00c; --coral: #f4694c; --accent: #efb00c; --accent-soft: #fff1c2;
-  --ok: #27834a; --warn: #a04f0b; --danger: #bb3420; --idle: #9a9388; --radius: 26px; --shadow: none; }
+  --ok: #1f7040; --warn: #a04f0b; --danger: #bb3420; --idle: #9a9388; --radius: 26px; --shadow: none; }
 :root[data-theme=dark] { color-scheme: dark; --desk: #0e0f12; --bg: #17181d; --elev: #23252d; --glass: #23252d; --surface: #23252d; --sand: #3b372f; --ink: #0f1014; --border: rgba(255, 250, 235, .14);
   --text: #f6f3ec; --muted: #b9b3a7; --brand: #f6f3ec; --accent-soft: #453a17; --ok: #55c07f; --warn: #b45d12; --danger: #f07a66; --idle: #7d7a73; }
 body { background: var(--desk); }
