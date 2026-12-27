@@ -86,3 +86,7 @@ Voir [`phases/12.md`](phases/12.md). Recette réelle pas à pas, script de démo
 ## 27 décembre 2026 — Phase 14 (ressources annexes, sans ligne de commande)
 
 Voir [`phases/14.md`](phases/14.md). Page Ressources, service privilégié à catalogue fermé, paquet autonome qui se configure seul, premier administrateur créé dans l'interface. Installation testée par `apt` sous systemd ; KVM reste à valider sur un hôte réel.
+
+## 27 décembre 2026 — Phase 15 (interface et éditeur 3D)
+
+Voir [`phases/15.md`](phases/15.md). Nouveau thème, accueil refait, topologie construite par glisser-déposer d’icônes 3D.
