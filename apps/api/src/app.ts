@@ -326,8 +326,9 @@ api.get('/metrics/summary', async (_req, res) => {
     ]);
     const latest = history.at(-1);
     const first = history[0];
-    const trend = (start: number | undefined, end: number | undefined): number => start !== undefined && end !== undefined ? Number((((end - start) / Math.max(start, 1)) * 100).toFixed(1)) : 0;
-    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives), debit: trend(first?.debit_total_bps, latest?.debit_total_bps) } });
+    // Sans base de comparaison significative (compteurs à zéro au départ), aucun pourcentage n'est affiché.
+    const trend = (start: number | undefined, end: number | undefined, floor: number): number | null => start !== undefined && end !== undefined && start >= floor ? Number((((end - start) / start) * 100).toFixed(1)) : null;
+    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives, 1), debit: trend(first?.debit_total_bps, latest?.debit_total_bps, 10_000) } });
   } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE' }); }
 });
 const RETENTION_MINUTES = METRICS_RETENTION_HOURS * 60;
