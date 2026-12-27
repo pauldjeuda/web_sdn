@@ -29,3 +29,4 @@ Les vérifications ci-dessous restent à réaliser sur un hôte Linux de test di
 - [ ] Réconciliation (phase 9) : sur OVS/libvirt réels, supprimer un pont (`ovs-vsctl del-br`), un lien et une VM (`virsh undefine`), lancer « Corriger tous les écarts » et vérifier la recréation ; vérifier qu’un pont ou une VM non gérés ne sont jamais modifiés.
 
 Ne pas considérer le mode réel comme validé avant la réussite de ces cases.
+- [ ] Phase 14 : double-cliquer sur le `.deb` sur un Ubuntu 24.04 de bureau, suivre la progression, créer l'administrateur, vérifier que la page Ressources télécharge l'image Debian 12 et passe à « L'hôte est prêt », puis créer et démarrer une machine.

@@ -1,39 +1,36 @@
 # Installation par paquet Debian
 
-Le paquet `sdn-platform` installe sur **un seul hôte Ubuntu 24.04** : l'interface web (nginx), l'API et le worker, le contrôleur OpenFlow os-ken, l'agent d'infrastructure, et l'outil `sdnctl`. **NON VALIDÉ EN ENVIRONNEMENT RÉEL** (libvirt/KVM, systemd, apt complet) : voir « Ce qui a été vérifié ».
+Le paquet `sdn-platform` installe sur **un seul hôte Ubuntu 24.04** : l'interface web (nginx), l'API et le worker, le contrôleur OpenFlow os-ken, l'agent d'infrastructure, et l'outil `sdnctl`. **NON VALIDÉ EN ENVIRONNEMENT RÉEL** (KVM et machines virtuelles) : voir « Ce qui a été vérifié ».
 
-## Obtenir le paquet
-- Pipeline GitHub Actions, job `paquet-deb` → artefact `sdn-platform-deb` (onglet *Actions*, exécution la plus récente en succès).
-- Ou le construire : `npm ci && npm run package:deb` → `dist-deb/sdn-platform_0.1.0_all.deb`.
+## Installer, sans ligne de commande
+1. **Télécharger** le paquet : GitHub, onglet *Actions*, dernière exécution réussie, artefact `sdn-platform-deb` (une archive contenant `sdn-platform_…_amd64.deb`).
+2. **Double-cliquer** sur le fichier `.deb` et choisir *Installer*. Ubuntu demande votre mot de passe et télécharge les dépendances (Open vSwitch, libvirt, QEMU, MySQL, Redis, nginx). Node est fourni dans le paquet.
+3. **Ouvrir « Atelier SDN »** dans le menu des applications (`https://localhost:8443`). L'écran montre l'avancement ; la configuration (certificats, base, services) se fait seule, et reprend seule après un échec (réseau coupé, par exemple).
+4. **Créer votre compte administrateur** quand l'écran le propose. Pour des raisons de sécurité, cela n'est possible que depuis la machine elle-même.
+5. La page **Ressources** s'ouvre si l'hôte n'est pas prêt. Ce qui manque est déjà en cours d'installation ; l'image Debian 12 est téléchargée et son empreinte vérifiée.
 
-## Prérequis
-- Ubuntu 24.04, virtualisation matérielle (`/dev/kvm`), 8 Go de RAM.
-- **Node.js ≥ 22** : le dépôt Ubuntu fournit Node 18, insuffisant. Installer Node 24 LTS (NodeSource ou archive officielle) *avant* le paquet, sinon `apt` refusera l'installation (dépendance `nodejs (>= 22)`).
-- `mysql-server` 8 est installé comme dépendance (MariaDB n'est pas pris en charge : le schéma utilise des collations MySQL 8).
+Le navigateur signale un certificat auto-signé à la première ouverture : accepter l'exception.
 
-## Installer et démarrer
-```bash
-sudo apt install ./sdn-platform_0.1.0_all.deb
-sudo sdnctl setup --host "$(hostname -f)" --admin-email vous@exemple.fr
-```
-`sdnctl setup` : génère les certificats mTLS (autorité, plateforme, agent, contrôleur) et un certificat HTTPS auto-signé ; installe et démarre Open vSwitch, libvirt, le contrôleur et l'agent ; crée la base `sdn` et ses deux comptes (mots de passe aléatoires, jamais affichés) ; écrit `/etc/sdn/platform.env` (0640) ; applique les migrations ; crée le compte administrateur ; configure nginx ; active `sdn-api` et `sdn-worker`. Le **mot de passe administrateur initial est affiché une seule fois** à la fin : notez-le, il devra être changé à la première connexion.
+### Ce qui reste à faire à la main
+- Activer la virtualisation (VT-x / AMD-V) dans le BIOS si la page Ressources le demande : aucun logiciel ne peut le faire.
+- Fournir une machine **Ubuntu 24.04 (amd64)**, 8 Go de RAM, 20 Go libres.
+- Sur un serveur sans écran : `sudo apt install ./sdn-platform_*_amd64.deb`, puis un tunnel `ssh -L 8443:localhost:8443 hôte` permet de créer l'administrateur depuis `https://localhost:8443`.
 
-Interface : **https://\<hôte\>:8443** (le port 8080 redirige vers HTTPS). Le certificat est auto-signé : le navigateur demandera une exception. En production, remplacez `/etc/sdn/tls/server.{crt,key}` par un certificat de votre autorité puis `systemctl reload nginx`.
+## La page Ressources
+Elle vérifie le matériel (KVM, mémoire, disque), les logiciels (Open vSwitch, libvirt/QEMU, iperf3), les services (contrôleur, agent) et les images. Elle installe dans l'ordre des dépendances, affiche le journal, propose de réessayer, et redémarre un service. Une ressource dont une dépendance a échoué n'est pas tentée ; les autres continuent.
 
-## Exploiter
-```bash
-sudo sdnctl status      # état de chaque service
-sudo sdnctl check       # /api/v1/ready (doit annoncer le mode « real »)
-sudo sdnctl contract    # contrat de l'agent et du contrôleur, avec écritures
-sudo sdnctl restart     # relance contrôleur, agent, API, worker
-journalctl -u sdn-api -u sdn-worker -u sdn-controller -u sdn-agent -f
-```
-Déposez ensuite une image qcow2 (par ex. `debian-12.qcow2`) dans `/var/lib/sdn/images/` puis suivez `docs/RECETTE-REELLE.md` (§ 6 et suivants).
+L'API n'a aucun droit sur le système. Elle s'adresse à `sdn-helper`, un service root joignable par une socket locale réservée à la plateforme, qui n'accepte que des identifiants de son catalogue : aucune commande, aucun paquet, aucune adresse ne peut lui être transmis. Toutes les actions sont journalisées.
+
+## Accès depuis d'autres postes
+Le nom et les adresses IP de l'hôte au moment de l'installation sont autorisés (`APP_EXTRA_ORIGINS` dans `/etc/sdn/platform.env`). Si l'adresse change, compléter cette liste.
+
+## Dépannage en ligne de commande (facultatif)
+`sudo sdnctl status | check | restart | contract`, `journalctl -u sdn-firstboot -u sdn-helper -u sdn-api`.
 
 ## Où sont les choses
 | Élément | Chemin |
 |---|---|
-| Code de la plateforme, interface web | `/opt/sdn/platform` |
+| Code de la plateforme, interface web, Node | `/opt/sdn/platform`, `/opt/sdn/node` |
 | Sources, venv de l'agent et du contrôleur | `/opt/sdn/hypervisor`, `/opt/sdn/agent-venv`, `/opt/sdn/controller-venv` |
 | Configuration et secrets | `/etc/sdn/` (`platform.env`, `agent.env`, `controller.env`, `adapter.token`, clés JWT, `pki-private/` réservé à root) |
 | Données | `/var/lib/sdn`, base MySQL `sdn` |
@@ -44,6 +41,4 @@ Ports : web 8443 (8080 → redirection) ; contrôleur `127.0.0.1:8081` ; agent `
 `sudo apt remove sdn-platform` arrête les services et retire le code. **Les données (base, `/etc/sdn`, `/var/lib/sdn`) ne sont jamais supprimées automatiquement**, même avec `purge`. Pour repartir de zéro : supprimer `/etc/sdn/platform.env`, la base `sdn` et les comptes MySQL `sdn_app`/`sdn_migrator`, puis relancer `sdnctl setup`.
 
 ## Ce qui a été vérifié
-- Construction du paquet, contenu sans secret, installation (`dpkg -i`) et `sdnctl setup` complet dans un conteneur Ubuntu 24.04 (sans systemd ni KVM, base MySQL du conteneur) : certificats, base, migrations, administrateur, rendu nginx.
-- Services lancés depuis l'arbre installé : `/api/v1/ready` → mode `real`, contrôleur `ok`, agent joint en mTLS ; interface servie par nginx (HTTPS, HSTS, CSP) et proxifiée vers l'API.
-- **Non vérifié** : `apt install` avec résolution des dépendances, démarrage par systemd, libvirt/KVM, création de VM, mise à jour du paquet.
+Voir [`phases/14.md`](phases/14.md) : installation complète par `apt` sous systemd dans un conteneur Ubuntu 24.04. **Non vérifié : KVM et création de machines, Open vSwitch avec le module noyau, téléchargement réel de l'image, double-clic dans le centre d'applications.**

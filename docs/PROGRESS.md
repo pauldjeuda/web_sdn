@@ -82,3 +82,7 @@ Voir [`phases/11.md`](phases/11.md). Alias de routes supprimés, accessibilité 
 ## 21 décembre 2026 — Phase 12 (livrables finaux)
 
 Voir [`phases/12.md`](phases/12.md). Recette réelle pas à pas, script de démonstration, cibles `make`. Reste à exécuter la recette sur un hôte KVM + Open vSwitch.
+
+## 27 décembre 2026 — Phase 14 (ressources annexes, sans ligne de commande)
+
+Voir [`phases/14.md`](phases/14.md). Page Ressources, service privilégié à catalogue fermé, paquet autonome qui se configure seul, premier administrateur créé dans l'interface. Installation testée par `apt` sous systemd ; KVM reste à valider sur un hôte réel.

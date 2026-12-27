@@ -12,11 +12,10 @@
 
 ## Voie rapide : le paquet `.deb`
 ```bash
-sudo apt install ./sdn-platform_0.1.0_all.deb     # dépendances installées par apt (Node ≥ 22 : voir docs/INSTALLATION.md)
-sudo sdnctl setup                                  # certificats, services, base, administrateur, interface web
+sudo apt install ./sdn-platform_*_amd64.deb        # ou double-clic ; tout le reste se configure seul
 sudo sdnctl check                                  # /api/v1/ready : mode real
 ```
-`sdnctl setup` remplace les §§ 2, 3 et 5 ci-dessous. Les ports locaux sont alors : contrôleur `127.0.0.1:8081`, agent `127.0.0.1:8444` (l'interface web occupe 8080/8443). Reprendre ensuite au § 4 (image de machine) puis § 6.
+La configuration automatique remplace les §§ 2 à 5 ci-dessous (image comprise). Les ports locaux sont alors : contrôleur `127.0.0.1:8081`, agent `127.0.0.1:8444` (l'interface web occupe 8080/8443). Reprendre au § 6.
 
 ## 1. Vérifier l'hôte (lecture seule)
 ```bash
