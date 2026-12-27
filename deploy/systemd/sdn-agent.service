@@ -9,6 +9,8 @@ User=sdnagent
 Group=sdnagent
 SupplementaryGroups=libvirt openvswitch kvm
 EnvironmentFile=@ETC@/agent.env
+# Sans cela, virsh lancé par un compte ordinaire parlerait à une session privée au lieu du démon système.
+Environment=LIBVIRT_DEFAULT_URI=qemu:///system
 # Le jeton est lu depuis un fichier root:sdnagent 0640 et injecté dans l'environnement du seul processus.
 ExecStart=/bin/sh -c 'ADAPTER_TOKEN="$(cat @ETC@/adapter.token)" exec @PREFIX@/agent-venv/bin/python -m sdn_agent'
 Restart=on-failure

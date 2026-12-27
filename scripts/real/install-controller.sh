@@ -25,6 +25,7 @@ write_file "$SDN_ETC/controller.env" 0640 root:sdncontroller <<ENV
 # Configuration du contrôleur. Le jeton est lu depuis ADAPTER_TOKEN_FILE par l'unité (jamais écrit ici).
 CONTROLLER_REST_HOST=${CONTROLLER_REST_HOST:-0.0.0.0}
 CONTROLLER_REST_PORT=${CONTROLLER_REST_PORT:-8080}
+CONTROLLER_OFP_HOST=${CONTROLLER_OFP_HOST:-0.0.0.0}
 CONTROLLER_OFP_PORT=${CONTROLLER_OFP_PORT:-6653}
 CONTROLLER_TLS_CERT=$SDN_ETC/mtls/controller.crt
 CONTROLLER_TLS_KEY=$SDN_ETC/mtls/controller.key

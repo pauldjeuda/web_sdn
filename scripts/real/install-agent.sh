@@ -18,10 +18,11 @@ run python3.12 -m venv "$SDN_PREFIX/agent-venv"
 run "$SDN_PREFIX/agent-venv/bin/pip" install --quiet --disable-pip-version-check "$REPO_ROOT/services/agent"
 ensure_token
 run install -d -m 0750 "$SDN_ETC"
-run install -d -m 0750 "$SDN_STATE/images"
+run install -d -m 0755 "$SDN_STATE/images"
 run install -d -m 2770 "$SDN_STATE/disks"
 if [[ $SKIP_SYSTEM -eq 0 ]]; then
   run chown root:sdn "$SDN_ETC"
+  # Images de base publiques : qemu (autre utilisateur que l'agent) doit pouvoir les lire.
   run chown root:sdnagent "$SDN_STATE/images"
   # Les disques sont créés par l'agent mais lus et écrits par qemu : groupe du démon qemu.
   qemu_group=$(getent group libvirt-qemu >/dev/null 2>&1 && echo libvirt-qemu || echo kvm)

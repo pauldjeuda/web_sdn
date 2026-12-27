@@ -20,7 +20,13 @@ def main() -> int:
     from os_ken.topology import switches  # noqa: F401  (enregistre --observe-links)
 
     CONF(
-        args=["--observe-links", "--ofp-tcp-listen-port", str(config.ofp_port)],
+        args=[
+            "--observe-links",
+            "--ofp-listen-host",
+            config.ofp_host,
+            "--ofp-tcp-listen-port",
+            str(config.ofp_port),
+        ],
         project="sdn-controller",
     )
     AppManager.run_apps(["sdn_controller.app"])

@@ -11,6 +11,7 @@ class Config:
     state_file: str | None
     request_timeout: float
     ofp_port: int
+    ofp_host: str = "0.0.0.0"  # noqa: S104 — hôtes OVS distants ; 127.0.0.1 sur un hôte unique
 
 
 def load_config() -> Config:
@@ -26,4 +27,5 @@ def load_config() -> Config:
         state_file=os.getenv("CONTROLLER_STATE_FILE") or None,
         request_timeout=float(os.getenv("CONTROLLER_REQUEST_TIMEOUT", "5")),
         ofp_port=int(os.getenv("CONTROLLER_OFP_PORT", "6653")),
+        ofp_host=os.getenv("CONTROLLER_OFP_HOST", "0.0.0.0"),  # noqa: S104
     )
