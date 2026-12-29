@@ -1,6 +1,5 @@
 # Cahier_conception_Plateforme_SDN_corrige
 
-
 ## Diapositive 1
 
 CAHIER DE CONCEPTION
@@ -44,57 +43,57 @@ CONCLUSION
 ## Diapositive 3
 
 1. INTRODUCTION
-Ce document constitue le cahier de conception de la plateforme Web SDN. Il fait suite au cahier d'analyse et décrit les choix d'architecture, les composants internes, les mécanismes techniques et les outils retenus.
-L'objectif de cette phase est de transformer les besoins identifiés (12 besoins fonctionnels et 9 cas d'utilisation) en une solution technique cohérente, modulaire et prête à être développée.
-Ce document répond à
-Quelles parties composent le système ?
-Comment communiquent-elles ?
-Où sont conservées les données ?
-Avec quels outils le construire ?
-3
+   Ce document constitue le cahier de conception de la plateforme Web SDN. Il fait suite au cahier d'analyse et décrit les choix d'architecture, les composants internes, les mécanismes techniques et les outils retenus.
+   L'objectif de cette phase est de transformer les besoins identifiés (12 besoins fonctionnels et 9 cas d'utilisation) en une solution technique cohérente, modulaire et prête à être développée.
+   Ce document répond à
+   Quelles parties composent le système ?
+   Comment communiquent-elles ?
+   Où sont conservées les données ?
+   Avec quels outils le construire ?
+   3
 
 ## Diapositive 4
 
 2. OBJECTIFS DE LA CONCEPTION
-1
-État voulu et état réel séparés
-Mémoriser ce que l'administrateur veut et le comparer en continu à ce qui existe.
-2
-Un seul point de pilotage
-Le contrôleur SDN central donne les ordres : on ne règle jamais chaque switch à la main.
-3
-Changements fiables
-Chaque modification est vérifiée avant, contrôlée après, et peut être annulée.
-4
-Couche de contrôle sécurisée
-Authentification, droits par rôle, échanges chiffrés et journal des actions.
-5
-Composants modulaires
-Des blocs indépendants et remplaçables, par exemple pour changer de contrôleur.
-6
-Installation simple
-Une livraison par conteneurs et scripts, pour démarrer en quelques commandes.
-4
+   1
+   État voulu et état réel séparés
+   Mémoriser ce que l'administrateur veut et le comparer en continu à ce qui existe.
+   2
+   Un seul point de pilotage
+   Le contrôleur SDN central donne les ordres : on ne règle jamais chaque switch à la main.
+   3
+   Changements fiables
+   Chaque modification est vérifiée avant, contrôlée après, et peut être annulée.
+   4
+   Couche de contrôle sécurisée
+   Authentification, droits par rôle, échanges chiffrés et journal des actions.
+   5
+   Composants modulaires
+   Des blocs indépendants et remplaçables, par exemple pour changer de contrôleur.
+   6
+   Installation simple
+   Une livraison par conteneurs et scripts, pour démarrer en quelques commandes.
+   4
 
 ## Diapositive 5
 
 3. ARCHITECTURE GÉNÉRALE DU SYSTÈME
-3.1 Choix architectural
-La plateforme est un monolithe modulaire (un seul programme découpé en modules), associé à un agent installé sur chaque hôte KVM. Le pilotage du réseau est confié à un contrôleur SDN externe, Ryu, qui parle OpenFlow 1.3 aux switchs Open vSwitch.
-Plateforme
-Interface Web et API
-Base de données
-Orchestration
-Contrôleur SDN (Ryu)
-Installe les règles
-Découvre le réseau
-Mesure le trafic
-Agent d'infrastructure
-Crée les machines
-Crée les ponts et liens
-Relève l'état réel
-Si la plateforme s'arrête, le réseau continue de fonctionner : les règles sont déjà installées sur les switchs.
-5
+   3.1 Choix architectural
+   La plateforme est un monolithe modulaire (un seul programme découpé en modules), associé à un agent installé sur chaque hôte KVM. Le pilotage du réseau est confié à un contrôleur SDN externe, Ryu, qui parle OpenFlow 1.3 aux switchs Open vSwitch.
+   Plateforme
+   Interface Web et API
+   Base de données
+   Orchestration
+   Contrôleur SDN (Ryu)
+   Installe les règles
+   Découvre le réseau
+   Mesure le trafic
+   Agent d'infrastructure
+   Crée les machines
+   Crée les ponts et liens
+   Relève l'état réel
+   Si la plateforme s'arrête, le réseau continue de fonctionner : les règles sont déjà installées sur les switchs.
+   5
 
 ## Diapositive 6
 
@@ -122,35 +121,35 @@ Le résultat est vérifié, journalisé et affiché en direct.
 ## Diapositive 7
 
 4. ARCHITECTURE LOGIQUE (VUE EN COUCHES)
-1  Couche Interface
-Écrans de topologie, règles, supervision, administration (React)
-2  Couche API
-Routes REST, authentification, droits, WebSocket (Express)
-3  Couche Métier et orchestration
-Topologie, politiques, opérations, réconciliation, journal
-4  Couche Intégration
-Clients du contrôleur Ryu et de l'agent d'infrastructure
-5  Couche Infrastructure
-KVM / libvirt, Open vSwitch, Ryu, base de données, Redis
-7
+   1 Couche Interface
+   Écrans de topologie, règles, supervision, administration (React)
+   2 Couche API
+   Routes REST, authentification, droits, WebSocket (Express)
+   3 Couche Métier et orchestration
+   Topologie, politiques, opérations, réconciliation, journal
+   4 Couche Intégration
+   Clients du contrôleur Ryu et de l'agent d'infrastructure
+   5 Couche Infrastructure
+   KVM / libvirt, Open vSwitch, Ryu, base de données, Redis
+   7
 
 ## Diapositive 8
 
 5. CONCEPTION DES COMPOSANTS
-5.1 Nature des composants
-API Plateforme
-Écrite en TypeScript (Node.js, Express)
-Un seul code découpé en modules, lancé en deux processus : API et worker
-S'appuie sur MySQL et Redis
-Agent d'infrastructure
-Écrit en Python
-S'exécute sur chaque hôte KVM
-Seul à piloter libvirt et Open vSwitch
-Application Ryu
-Écrite en Python, OpenFlow 1.3
-Installe les règles, mesure le trafic
-Expose une API REST à la plateforme
-8
+   5.1 Nature des composants
+   API Plateforme
+   Écrite en TypeScript (Node.js, Express)
+   Un seul code découpé en modules, lancé en deux processus : API et worker
+   S'appuie sur MySQL et Redis
+   Agent d'infrastructure
+   Écrit en Python
+   S'exécute sur chaque hôte KVM
+   Seul à piloter libvirt et Open vSwitch
+   Application Ryu
+   Écrite en Python, OpenFlow 1.3
+   Installe les règles, mesure le trafic
+   Expose une API REST à la plateforme
+   8
 
 ## Diapositive 9
 
@@ -217,25 +216,25 @@ Les règles visant les adresses ou les ports de gestion sont refusées avant env
 ## Diapositive 13
 
 6. DIAGRAMMES
-1
-Architecture
-Vue d'ensemble des composants et de leurs liens.
-2
-Séquence : règle
-Appliquer une règle de circulation (CU5).
-3
-Séquence : machine
-Créer une machine virtuelle (CU4).
-4
-Données
-Les entités principales et leurs liens.
-5
-Déploiement
-Où s'exécute chaque composant.
-6
-États d'une opération
-Les étapes de vie d'un changement.
-12
+   1
+   Architecture
+   Vue d'ensemble des composants et de leurs liens.
+   2
+   Séquence : règle
+   Appliquer une règle de circulation (CU5).
+   3
+   Séquence : machine
+   Créer une machine virtuelle (CU4).
+   4
+   Données
+   Les entités principales et leurs liens.
+   5
+   Déploiement
+   Où s'exécute chaque composant.
+   6
+   États d'une opération
+   Les étapes de vie d'un changement.
+   12
 
 ## Diapositive 14
 
@@ -269,6 +268,7 @@ API
 Orchestrateur
 Contrôleur Ryu
 Switch OVS
+
 1. Demande un aperçu
 2. Aperçu et conflits
 3. Confirme la règle
@@ -278,8 +278,8 @@ Switch OVS
 7. Règle relue : présente
 8. Statut : appliquée
 9. Mise à jour en direct
-Règle refusée : « refusée ». Échec : retour arrière, puis « annulée » (« échec » s'il est impossible).
-14
+   Règle refusée : « refusée ». Échec : retour arrière, puis « annulée » (« échec » s'il est impossible).
+   14
 
 ## Diapositive 16
 
@@ -289,6 +289,7 @@ API
 Orchestrateur
 Agent hôte
 KVM / OVS
+
 1. Demande de création
 2. Valide et enregistre
 3. Ordre de création
@@ -297,8 +298,8 @@ KVM / OVS
 6. Résultat
 7. Statut : appliquée
 8. Mise à jour en direct
-Échec : l'agent défait ce qui a été créé, puis « annulée » (« échec » s'il n'y parvient pas).
-15
+   Échec : l'agent défait ce qui a été créé, puis « annulée » (« échec » s'il n'y parvient pas).
+   15
 
 ## Diapositive 17
 
@@ -366,7 +367,7 @@ Machines virtuelles
 1
 2
 3
-1 = HTTPS (443)     2 = mTLS vers l'agent     3 = REST vers Ryu, par un proxy mTLS
+1 = HTTPS (443) 2 = mTLS vers l'agent 3 = REST vers Ryu, par un proxy mTLS
 Dans l'hôte, Ryu pilote Open vSwitch en OpenFlow 1.3, en local uniquement.
 17
 
@@ -393,33 +394,33 @@ retour impossible
 ## Diapositive 20
 
 7. CONCEPTION DE LA BASE DE DONNÉES
-| Table | Contenu principal |
-| utilisateurs | Comptes, mot de passe haché, rôle, état, verrouillage |
-| hotes | Hôtes KVM déclarés (nom, adresse, état) |
-| switches | Switchs virtuels (hôte, nom, identifiant OpenFlow, état) |
-| machines | Machines virtuelles (switch, nom, état, ressources, MAC, IP) |
-| liens | Liens entre switchs ou machines |
-| regles_flux | Règles voulues (switch, critères, action, priorité, politique d'origine) |
-| modeles_politiques | Catalogue de modèles et leurs paramètres |
-| operations | Type, cible, statut, auteur, horaires, état précédent, clé unique |
-| alertes | Alertes ouvertes et résolues (type, élément, dates) |
-| journal_audit | Qui, quoi, quand, avant, après |
-L'état voulu est en base ; l'état réel est lu auprès de l'hôte et du contrôleur. Les mesures de trafic sont gardées 24 h dans Redis.
-19
+   | Table | Contenu principal |
+   | utilisateurs | Comptes, mot de passe haché, rôle, état, verrouillage |
+   | hotes | Hôtes KVM déclarés (nom, adresse, état) |
+   | switches | Switchs virtuels (hôte, nom, identifiant OpenFlow, état) |
+   | machines | Machines virtuelles (switch, nom, état, ressources, MAC, IP) |
+   | liens | Liens entre switchs ou machines |
+   | regles_flux | Règles voulues (switch, critères, action, priorité, politique d'origine) |
+   | modeles_politiques | Catalogue de modèles et leurs paramètres |
+   | operations | Type, cible, statut, auteur, horaires, état précédent, clé unique |
+   | alertes | Alertes ouvertes et résolues (type, élément, dates) |
+   | journal_audit | Qui, quoi, quand, avant, après |
+   L'état voulu est en base ; l'état réel est lu auprès de l'hôte et du contrôleur. Les mesures de trafic sont gardées 24 h dans Redis.
+   19
 
 ## Diapositive 21
 
 8. CONCEPTION DE LA COMMUNICATION
-8.1 Choix techniques
-API REST en JSON sur HTTPS
-Échanges entre le navigateur et la plateforme : simples, standards, faciles à tester.
-WebSocket
-Le serveur pousse les changements vers l'écran sans que l'utilisateur recharge la page.
-OpenFlow 1.3
-Langage standard entre le contrôleur et les switchs Open vSwitch (connexion TCP).
-HTTPS authentifié (mTLS)
-La plateforme et l'agent se reconnaissent mutuellement par certificats.
-20
+   8.1 Choix techniques
+   API REST en JSON sur HTTPS
+   Échanges entre le navigateur et la plateforme : simples, standards, faciles à tester.
+   WebSocket
+   Le serveur pousse les changements vers l'écran sans que l'utilisateur recharge la page.
+   OpenFlow 1.3
+   Langage standard entre le contrôleur et les switchs Open vSwitch (connexion TCP).
+   HTTPS authentifié (mTLS)
+   La plateforme et l'agent se reconnaissent mutuellement par certificats.
+   20
 
 ## Diapositive 22
 
@@ -482,16 +483,16 @@ operation.updated
 ## Diapositive 25
 
 9. CONCEPTION DE L'INTERFACE WEB
-9.1 Objectifs
-Visualiser
-Un schéma du réseau en direct, avec l'état de chaque élément.
-Contrôler
-Créer, modifier et annuler sans ligne de commande, dans une interface en français.
-Superviser
-Suivre le trafic et recevoir les alertes.
-Auditer
-Retrouver qui a fait quoi et quand.
-23
+   9.1 Objectifs
+   Visualiser
+   Un schéma du réseau en direct, avec l'état de chaque élément.
+   Contrôler
+   Créer, modifier et annuler sans ligne de commande, dans une interface en français.
+   Superviser
+   Suivre le trafic et recevoir les alertes.
+   Auditer
+   Retrouver qui a fait quoi et quand.
+   23
 
 ## Diapositive 26
 
@@ -525,106 +526,106 @@ Changements passés, aperçu et annulation.
 ## Diapositive 28
 
 10. CONCEPTION DE LA SÉCURITÉ (1/2)
-Authentification
-Mots de passe hachés, JWT en cookie httpOnly, blocage après 5 échecs, anti-CSRF.
-Droits par rôle
-Observateur, opérateur, administrateur : vérifiés à chaque requête.
-Échanges chiffrés
-HTTPS partout, certificats mutuels vers l'agent.
-Entrées contrôlées
-Validation stricte ; aucune commande n'est assemblée par concaténation de texte.
-Secrets protégés
-Variables d'environnement, jamais dans le code ni en clair en base.
-Traçabilité
-Journal d'audit où l'on ne peut qu'ajouter des lignes.
-26
+    Authentification
+    Mots de passe hachés, JWT en cookie httpOnly, blocage après 5 échecs, anti-CSRF.
+    Droits par rôle
+    Observateur, opérateur, administrateur : vérifiés à chaque requête.
+    Échanges chiffrés
+    HTTPS partout, certificats mutuels vers l'agent.
+    Entrées contrôlées
+    Validation stricte ; aucune commande n'est assemblée par concaténation de texte.
+    Secrets protégés
+    Variables d'environnement, jamais dans le code ni en clair en base.
+    Traçabilité
+    Journal d'audit où l'on ne peut qu'ajouter des lignes.
+    26
 
 ## Diapositive 29
 
 10. CONCEPTION DE LA SÉCURITÉ (2/2)
-1
-Réseau de gestion séparé
-Le trafic d'administration passe par un pont distinct de celui des machines virtuelles.
-2
-Règles protégées
-Refus de toute règle qui touche la gestion, même par un critère trop large.
-3
-Aperçu avant application
-L'utilisateur voit l'effet d'une règle avant de la valider.
-4
-Retour arrière
-L'état précédent est gardé. Si un changement en dépend, on propose d'annuler la suite.
-27
+    1
+    Réseau de gestion séparé
+    Le trafic d'administration passe par un pont distinct de celui des machines virtuelles.
+    2
+    Règles protégées
+    Refus de toute règle qui touche la gestion, même par un critère trop large.
+    3
+    Aperçu avant application
+    L'utilisateur voit l'effet d'une règle avant de la valider.
+    4
+    Retour arrière
+    L'état précédent est gardé. Si un changement en dépend, on propose d'annuler la suite.
+    27
 
 ## Diapositive 30
 
 11. CHOIX TECHNOLOGIQUES (1/2)
-KVM / libvirt
-Virtualisation imposée ; libvirt offre une interface simple pour créer et piloter les machines.
-Open vSwitch
-Switch virtuel imposé, compatible OpenFlow et pilotable par commandes.
-OpenFlow 1.3
-Langage standard, bien pris en charge par Open vSwitch et Ryu.
-Ryu
-Contrôleur Python simple, mais plus maintenu : version figée ; os-ken en solution de repli.
-Node.js, Express, TypeScript
-Technologies déjà maîtrisées ; bien adaptées aux nombreux échanges réseau.
-React, Vite, Tailwind CSS
-Interface dynamique et rapide à construire ; React Flow pour le schéma.
-28
+    KVM / libvirt
+    Virtualisation imposée ; libvirt offre une interface simple pour créer et piloter les machines.
+    Open vSwitch
+    Switch virtuel imposé, compatible OpenFlow et pilotable par commandes.
+    OpenFlow 1.3
+    Langage standard, bien pris en charge par Open vSwitch et Ryu.
+    Ryu
+    Contrôleur Python simple, mais plus maintenu : version figée ; os-ken en solution de repli.
+    Node.js, Express, TypeScript
+    Technologies déjà maîtrisées ; bien adaptées aux nombreux échanges réseau.
+    React, Vite, Tailwind CSS
+    Interface dynamique et rapide à construire ; React Flow pour le schéma.
+    28
 
 ## Diapositive 31
 
 11. CHOIX TECHNOLOGIQUES (2/2)
-MySQL et Sequelize
-Base relationnelle fiable pour l'état voulu, les comptes et le journal.
-Redis et BullMQ
-File de tâches pour les opérations longues, comme la création d'une machine.
-Python (agent)
-Bibliothèques libvirt et Open vSwitch disponibles nativement.
-Docker Compose
-Lance toute la plateforme avec une seule commande.
-Linux (Debian ou Ubuntu)
-Système natif de KVM et d'Open vSwitch.
-Git et VS Code
-Suivi des versions et environnement de développement.
-29
+    MySQL et Sequelize
+    Base relationnelle fiable pour l'état voulu, les comptes et le journal.
+    Redis et BullMQ
+    File de tâches pour les opérations longues, comme la création d'une machine.
+    Python (agent)
+    Bibliothèques libvirt et Open vSwitch disponibles nativement.
+    Docker Compose
+    Lance toute la plateforme avec une seule commande.
+    Linux (Debian ou Ubuntu)
+    Système natif de KVM et d'Open vSwitch.
+    Git et VS Code
+    Suivi des versions et environnement de développement.
+    29
 
 ## Diapositive 32
 
 12. PACKAGING ET DÉPLOIEMENT
-La plateforme est livrée sous forme de conteneurs, et l'hôte KVM reçoit un script d'installation.
-Images Docker
-API et worker, interface (Nginx), MySQL et Redis.
-Fichier docker-compose
-Démarre l'ensemble avec une commande.
-Script d'installation de l'hôte
-KVM/libvirt, Open vSwitch, Ryu et agent.
-Configuration et guide
-Fichier de paramètres et guide pas à pas.
-30
+    La plateforme est livrée sous forme de conteneurs, et l'hôte KVM reçoit un script d'installation.
+    Images Docker
+    API et worker, interface (Nginx), MySQL et Redis.
+    Fichier docker-compose
+    Démarre l'ensemble avec une commande.
+    Script d'installation de l'hôte
+    KVM/libvirt, Open vSwitch, Ryu et agent.
+    Configuration et guide
+    Fichier de paramètres et guide pas à pas.
+    30
 
 ## Diapositive 33
 
 12. STRATÉGIE DE TESTS
-Tests unitaires
-Modules de l'API et traduction des modèles en règles.
-Tests d'intégration
-API, base de données, agent et Ryu sur un petit réseau de test.
-Scénarios de recette
-Les 9 cas d'utilisation ; une modification appliquée en moins de 5 s.
-Tests de sécurité
-Droits par rôle, saisies malveillantes, sessions.
-31
+    Tests unitaires
+    Modules de l'API et traduction des modèles en règles.
+    Tests d'intégration
+    API, base de données, agent et Ryu sur un petit réseau de test.
+    Scénarios de recette
+    Les 9 cas d'utilisation ; une modification appliquée en moins de 5 s.
+    Tests de sécurité
+    Droits par rôle, saisies malveillantes, sessions.
+    31
 
 ## Diapositive 34
 
 13. CONCLUSION
-Ce cahier de conception définit une solution robuste, modulaire et sécurisée, qui répond aux besoins identifiés dans la phase d'analyse. Il constitue une base solide pour la phase de développement, de tests et de déploiement de la plateforme Web SDN.
-Modulaire
-Des composants indépendants.
-Fiable
-Changements vérifiés et annulables.
-Sécurisé
-Accès contrôlés, actions tracées.
-32
+    Ce cahier de conception définit une solution robuste, modulaire et sécurisée, qui répond aux besoins identifiés dans la phase d'analyse. Il constitue une base solide pour la phase de développement, de tests et de déploiement de la plateforme Web SDN.
+    Modulaire
+    Des composants indépendants.
+    Fiable
+    Changements vérifiés et annulables.
+    Sécurisé
+    Accès contrôlés, actions tracées.
+    32

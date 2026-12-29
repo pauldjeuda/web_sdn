@@ -1,6 +1,5 @@
 # Cahier_analyse_Plateforme_SDN
 
-
 ## Diapositive 1
 
 CAHIER D'ANALYSE
@@ -8,8 +7,8 @@ Conception, développement et déploiement d'une
 Plateforme Web de pilotage de réseaux virtualisés (SDN)
 Rédigé par
 DJEUDA TCHAPNGA PAUL HERVE
-DZOUAKEU FESSI EMMANUELLA CINDY 
-MONGUE YOSSI YVAN RAPHAEL 
+DZOUAKEU FESSI EMMANUELLA CINDY
+MONGUE YOSSI YVAN RAPHAEL
 Octobre 2026
 
 ## Diapositive 2
@@ -165,7 +164,7 @@ CU9 · Consulter le journal
 Observateur
 Opérateur
 Administrateur
-Hyperviseur KVM 
+Hyperviseur KVM
 Contrôleur SDN
 _Notes_: les traits interrompus (pointillés) représentent des interactions avec des acteurs secondaires (ou systèmes externes) qui sont sollicités par le système principal pour exécuter une tâche.
 

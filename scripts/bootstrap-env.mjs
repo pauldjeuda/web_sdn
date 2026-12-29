@@ -13,6 +13,9 @@ const values = {
   ADAPTER_TOKEN: randomBytes(32).toString('base64url'),
   ADMIN_INITIAL_PASSWORD: randomBytes(24).toString('base64url'),
 };
-for (const [key, value] of Object.entries(values)) contents = contents.replace(new RegExp(`^${key}=.*$`, 'm'), `${key}=${value}`);
+for (const [key, value] of Object.entries(values))
+  contents = contents.replace(new RegExp(`^${key}=.*$`, 'm'), `${key}=${value}`);
 writeFileSync('.env', contents, { mode: 0o600 });
-process.stdout.write(`Fichier .env privé créé. Mot de passe administrateur initial (changement forcé à la première connexion) : ${values.ADMIN_INITIAL_PASSWORD}\n`);
+process.stdout.write(
+  `Fichier .env privé créé. Mot de passe administrateur initial (changement forcé à la première connexion) : ${values.ADMIN_INITIAL_PASSWORD}\n`,
+);

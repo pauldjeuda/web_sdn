@@ -18,6 +18,7 @@ class FakeSystem:
         self.ports: dict[str, dict[str, dict[str, object]]] = {}
         self.domains: dict[str, dict[str, object]] = {}
         self.disks = tmp_path
+        self.cloud_init_inputs: dict[str, str] = {}
         self.fail_on: str | None = None
 
     def run(self, argv: list[str], timeout: float = 30.0) -> Result:
@@ -31,6 +32,14 @@ class FakeSystem:
                 return Result(0, self.virsh(argv[1:]), "")
             if argv[0] == "qemu-img":
                 Path(argv[argv.index("-b") + 2]).write_text("disk")
+                return Result(0, "", "")
+            if argv[0] == "genisoimage":
+                grafts = argv[argv.index("-graft-points") + 1 :]
+                self.cloud_init_inputs = {
+                    filename: Path(path).read_text(encoding="utf-8")
+                    for filename, path in (item.split("=", 1) for item in grafts)
+                }
+                Path(argv[argv.index("-output") + 1]).write_bytes(b"fake iso")
                 return Result(0, "", "")
         except KeyError as error:
             return Result(1, "", f"error: failed to get domain {error}")
@@ -133,6 +142,7 @@ class FakeSystem:
                 "vcpu": root.findtext("vcpu"),
                 "mem": int(root.findtext("memory") or 0) * 1024,
                 "iface": self.iface(iface),
+                "xml": root,
             }
             return ""
         if verb == "list":
@@ -143,6 +153,8 @@ class FakeSystem:
             return str(domain["state"]) + "\n"
         if verb == "start":
             domain["state"] = "running"
+        elif verb == "vncdisplay":
+            return "127.0.0.1:0\n"
         elif verb in {"shutdown", "destroy"}:
             domain["state"] = "shut off"
         elif verb == "undefine":

@@ -6,63 +6,104 @@ import helmet from 'helmet';
 import jwt from 'jsonwebtoken';
 import { Redis } from 'ioredis';
 import { QueryTypes, type Transaction } from 'sequelize';
-import { z } from 'zod';
-import { computeImpact, compileIsolation, cookieForRule, detectConflicts, protectsManagement, type NetworkModel, type RuleSpec } from '@sdn/netmodel';
-import { changePasswordSchema, createMachineSchema, createUserSchema, loginSchema, policyRequestSchema, ruleSchema, updateUserSchema, type Role } from '@sdn/shared';
+import type { Role } from '@sdn/shared';
 import { appendAudit } from './audit.js';
-import { digest, hit, refund } from './ratelimit.js';
+import { digest, hit } from './ratelimit.js';
 import { ACTIVE_STATUSES } from './operation-states.js';
 import { expressRouteKeys, findRoute, isMutation, roleAllows } from './access.js';
 import { config, originAllowed } from './config.js';
 import { sequelize, User } from './db.js';
-import { controllerClient, infraClient, simulatorClient } from './integrations.js';
 import { operationsQueue } from './jobs.js';
 import { publishSdnEvent } from './events.js';
-import { pickFreeIp, pickFreeMac } from './allocation.js';
-import { uniqueViolation } from './db-errors.js';
 import { registerTopologyRoutes } from './topology-routes.js';
-import { loadNetworkModel } from './network-model.js';
 import { registerRollbackRoutes } from './rollback-routes.js';
-import { removesLastAdmin } from './account-rules.js';
 import { registerAuditRoutes } from './audit-routes.js';
 import { registerResourceRoutes } from './resources-routes.js';
 import { registerSetupRoutes } from './setup-routes.js';
 import { registerAccountRoutes } from './accounts-routes.js';
-import { linkThroughputs, registerMetricsRoutes } from './metrics-routes.js';
+import { registerMetricsRoutes } from './metrics-routes.js';
 import { registerPolicyRoutes } from './policies-routes.js';
 import { registerFlowRoutes } from './flows-routes.js';
-import { protectedConfig as flowProtectedConfig } from './flows-ops.js';
-import { listAlerts } from './alerts.js';
-import { METRICS_RETENTION_HOURS, readActiveAlerts, readLatestPorts, readMetricHistory } from './monitoring.js';
-import { readHistory, readLastReport, runReconciliation } from './reconciliation.js';
+import { registerAuthRoutes } from './auth-routes.js';
+import { registerMonitoringRoutes } from './monitoring-routes.js';
+import { registerMachineRoutes } from './machine-routes.js';
+import { registerSimulatorRoutes } from './simulator-routes.js';
+import { registerUserManagementRoutes } from './user-management-routes.js';
+import { registerOperationReadRoutes } from './operation-read-routes.js';
 
 type SessionClaims = jwt.JwtPayload & { role: Role; tv: number; sub: string; iat: number };
-declare global { namespace Express { interface Request { user?: User; requestId: string } } }
+declare global {
+  namespace Express {
+    interface Request {
+      user?: User;
+      requestId: string;
+    }
+  }
+}
 const app = express();
 const redis = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
 function readKey(path: string, description: string): string {
-  try { return readFileSync(path, 'utf8'); }
-  catch { process.stderr.write(`${description} introuvable. Lancez npm run keys:gen avant le démarrage.\n`); process.exit(1); }
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    process.stderr.write(
+      `${description} introuvable. Lancez npm run keys:gen avant le démarrage.\n`,
+    );
+    process.exit(1);
+  }
 }
 const privateKey = readKey(config.JWT_PRIVATE_KEY_PATH, 'Clé privée JWT');
 const publicKey = readKey(config.JWT_PUBLIC_KEY_PATH, 'Clé publique JWT');
-const dummyPasswordHash = await argon2.hash('compte-inexistant-ne-peut-pas-se-connecter', { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
+const dummyPasswordHash = await argon2.hash('compte-inexistant-ne-peut-pas-se-connecter', {
+  type: argon2.argon2id,
+  memoryCost: 19_456,
+  timeCost: 2,
+  parallelism: 1,
+});
 app.disable('x-powered-by');
 app.set('trust proxy', config.TRUST_PROXY_HOPS);
-app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'", 'ws:', 'wss:'], frameAncestors: ["'none'"] } }, ...(config.NODE_ENV === 'production' ? { hsts: { maxAge: 31_536_000, includeSubDomains: true } } : { hsts: false }), referrerPolicy: { policy: 'no-referrer' } }));
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'", 'ws:', 'wss:'],
+        frameAncestors: ["'none'"],
+      },
+    },
+    ...(config.NODE_ENV === 'production'
+      ? { hsts: { maxAge: 31_536_000, includeSubDomains: true } }
+      : { hsts: false }),
+    referrerPolicy: { policy: 'no-referrer' },
+  }),
+);
 // La vérification d'un export (jusqu'à 10 000 entrées) reçoit le fichier entier ; seule cette route accepte un corps volumineux.
 app.use('/api/v1/audit/export/verify', express.json({ limit: '12mb', strict: true }));
 app.use(express.json({ limit: '256kb', strict: true }));
 app.use((req, res, next) => {
   const headerId = req.get('x-request-id');
   req.requestId = headerId && /^[0-9a-f-]{36}$/i.test(headerId) ? headerId : crypto.randomUUID();
-  res.setHeader('X-Request-Id', req.requestId); next();
+  res.setHeader('X-Request-Id', req.requestId);
+  next();
 });
 app.use((req, res, next) => {
   const origin = req.get('origin');
-  if (origin && !originAllowed(origin)) return problem(res, 403, 'FORBIDDEN_ROLE', 'Origine refusée.');
-  if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Credentials', 'true'); res.setHeader('Vary', 'Origin'); }
-  if (req.method === 'OPTIONS') { res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-CSRF-Token,Idempotency-Key,If-Match'); return res.status(204).end(); }
+  if (origin && !originAllowed(origin))
+    return problem(res, 403, 'FORBIDDEN_ROLE', 'Origine refusée.');
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Vary', 'Origin');
+  }
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type,X-CSRF-Token,Idempotency-Key,If-Match',
+    );
+    return res.status(204).end();
+  }
   next();
 });
 app.use('/api/v1', async (req, res, next) => {
@@ -71,25 +112,59 @@ app.use('/api/v1', async (req, res, next) => {
     if (!spec) return problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.');
     if (spec.access === 'public') {
       if (req.path === '/setup/admin') {
-        const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
-        if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
+        const cookies = parseCookies(req.headers.cookie ?? '');
+        const csrf = req.get('x-csrf-token') ?? '';
+        if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf))
+          return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
       }
       if (req.path === '/auth/login') {
-        const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
-        if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
+        const cookies = parseCookies(req.headers.cookie ?? '');
+        const csrf = req.get('x-csrf-token') ?? '';
+        if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf))
+          return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
         try {
           const ipKey = `login:ip:${req.ip ?? 'inconnue'}`;
-          const byIp = await hit(redis, ipKey, config.RATE_LIMIT_LOGIN_IP_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC);
+          const byIp = await hit(
+            redis,
+            ipKey,
+            config.RATE_LIMIT_LOGIN_IP_MAX,
+            config.RATE_LIMIT_LOGIN_WINDOW_SEC,
+          );
           const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : '';
           const accountKey = email ? `login:compte:${digest(email)}` : '';
           res.locals.loginLimiterKeys = [ipKey, accountKey].filter(Boolean);
-          const byAccount = email ? await hit(redis, accountKey, config.RATE_LIMIT_LOGIN_ACCOUNT_MAX, config.RATE_LIMIT_LOGIN_WINDOW_SEC) : { allowed: true, retryAfterSec: 0 };
+          const byAccount = email
+            ? await hit(
+                redis,
+                accountKey,
+                config.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
+                config.RATE_LIMIT_LOGIN_WINDOW_SEC,
+              )
+            : { allowed: true, retryAfterSec: 0 };
           if (!byIp.allowed || !byAccount.allowed) {
-            res.setHeader('Retry-After', String(Math.max(byIp.retryAfterSec, byAccount.retryAfterSec)));
-            await appendAudit({ authorEmail: email || 'inconnu', action: 'auth.rate_limited', targetType: 'utilisateur', targetId: email || 'inconnu', result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' });
+            res.setHeader(
+              'Retry-After',
+              String(Math.max(byIp.retryAfterSec, byAccount.retryAfterSec)),
+            );
+            await appendAudit({
+              authorEmail: email || 'inconnu',
+              action: 'auth.rate_limited',
+              targetType: 'utilisateur',
+              targetId: email || 'inconnu',
+              result: 'refus',
+              ip: req.ip ?? '',
+              userAgent: req.get('user-agent') ?? '',
+            });
             return problem(res, 429, 'RATE_LIMITED', 'Trop de tentatives. Réessayez plus tard.');
           }
-        } catch { return problem(res, 503, 'ADAPTER_UNAVAILABLE', 'Le service de session est indisponible.'); }
+        } catch {
+          return problem(
+            res,
+            503,
+            'ADAPTER_UNAVAILABLE',
+            'Le service de session est indisponible.',
+          );
+        }
       }
       return next();
     }
@@ -97,32 +172,70 @@ app.use('/api/v1', async (req, res, next) => {
     if (!token) return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Connexion requise.');
     const claims = jwt.verify(token, publicKey, { algorithms: ['RS256'] }) as SessionClaims;
     const user = await User.findByPk(claims.sub);
-    if (!user || user.etat !== 'actif' || user.tokenVersion !== claims.tv) return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session expirée.');
+    if (!user || user.etat !== 'actif' || user.tokenVersion !== claims.tv)
+      return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session expirée.');
     req.user = user;
     if (!roleAllows(user.role, spec.access)) {
-      await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'acces.refuse', targetType: 'route', targetId: `${req.method} ${req.path}`.slice(0, 190), result: 'refus', ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '', after: { role: user.role, requis: spec.access } });
+      await appendAudit({
+        authorId: user.id,
+        authorEmail: user.email,
+        action: 'acces.refuse',
+        targetType: 'route',
+        targetId: `${req.method} ${req.path}`.slice(0, 190),
+        result: 'refus',
+        ip: req.ip ?? '',
+        userAgent: req.get('user-agent') ?? '',
+        after: { role: user.role, requis: spec.access },
+      });
       return problem(res, 403, 'FORBIDDEN_ROLE', 'Votre rôle ne permet pas cette action.');
     }
-    if (user.doitChangerMotDePasse && !spec.passwordChangeAllowed) return problem(res, 403, 'AUTH_PASSWORD_CHANGE_REQUIRED', 'Changez votre mot de passe pour continuer.');
+    if (user.doitChangerMotDePasse && !spec.passwordChangeAllowed)
+      return problem(
+        res,
+        403,
+        'AUTH_PASSWORD_CHANGE_REQUIRED',
+        'Changez votre mot de passe pour continuer.',
+      );
     if (isMutation(req.method)) {
-      const cookies = parseCookies(req.headers.cookie ?? ''); const csrf = req.get('x-csrf-token') ?? '';
-      if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf)) return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
+      const cookies = parseCookies(req.headers.cookie ?? '');
+      const csrf = req.get('x-csrf-token') ?? '';
+      if (!cookies.sdn_csrf || !csrf || !safeEqual(cookies.sdn_csrf, csrf))
+        return problem(res, 403, 'VALIDATION_FAILED', 'Jeton CSRF manquant ou invalide.');
     }
     const limits: Array<[string, number]> = [[`api:${user.id}`, config.RATE_LIMIT_API_PER_MIN]];
-    if (isMutation(req.method)) limits.push([`mut:${user.id}`, config.RATE_LIMIT_MUTATIONS_PER_MIN]);
+    if (isMutation(req.method))
+      limits.push([`mut:${user.id}`, config.RATE_LIMIT_MUTATIONS_PER_MIN]);
     for (const [key, max] of limits) {
       const result = await hit(redis, key, max, 60);
       if (!result.allowed) {
         res.setHeader('Retry-After', String(result.retryAfterSec));
-        if (result.count === max + 1) await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'api.rate_limited', targetType: 'route', targetId: `${req.method} ${req.path}`.slice(0, 190), result: 'refus', ip: req.ip ?? '' });
-        return problem(res, 429, 'RATE_LIMITED', 'Trop de requêtes. Réessayez dans quelques instants.');
+        if (result.count === max + 1)
+          await appendAudit({
+            authorId: user.id,
+            authorEmail: user.email,
+            action: 'api.rate_limited',
+            targetType: 'route',
+            targetId: `${req.method} ${req.path}`.slice(0, 190),
+            result: 'refus',
+            ip: req.ip ?? '',
+          });
+        return problem(
+          res,
+          429,
+          'RATE_LIMITED',
+          'Trop de requêtes. Réessayez dans quelques instants.',
+        );
       }
     }
-    if (spec.idempotent) { const handled = await applyIdempotency(req, res, user); if (handled) return; }
+    if (spec.idempotent) {
+      const handled = await applyIdempotency(req, res, user);
+      if (handled) return;
+    }
     next();
   } catch (error) {
     // Seul un jeton invalide ou expiré est une erreur d'authentification ; toute autre panne (base, Redis, audit) reste une erreur serveur.
-    if (error instanceof jwt.JsonWebTokenError) return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session invalide.');
+    if (error instanceof jwt.JsonWebTokenError)
+      return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Session invalide.');
     return next(error);
   }
 });
@@ -134,52 +247,204 @@ app.use('/api/v1', async (req, res, next) => {
  */
 async function applyIdempotency(req: Request, res: Response, user: User): Promise<boolean> {
   const key = validIdempotency(req);
-  if (!key) { problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).'); return true; }
-  const fingerprint = createHash('sha256').update(`${req.method} ${req.originalUrl.split('?')[0]} ${JSON.stringify(req.body ?? {})}`).digest('hex');
+  if (!key) {
+    problem(
+      res,
+      422,
+      'VALIDATION_FAILED',
+      'L’en-tête Idempotency-Key est requis (8 à 80 caractères).',
+    );
+    return true;
+  }
+  const fingerprint = createHash('sha256')
+    .update(`${req.method} ${req.originalUrl.split('?')[0]} ${JSON.stringify(req.body ?? {})}`)
+    .digest('hex');
   const redisKey = `idem:${user.id}:${digest(key)}`;
   if (redis.status === 'wait') await redis.connect();
-  const claimed = await redis.set(redisKey, JSON.stringify({ state: 'en_cours', fingerprint }), 'EX', 86_400, 'NX');
+  const claimed = await redis.set(
+    redisKey,
+    JSON.stringify({ state: 'en_cours', fingerprint }),
+    'EX',
+    86_400,
+    'NX',
+  );
   if (claimed !== 'OK') {
-    const previous = JSON.parse(await redis.get(redisKey) ?? 'null') as { state: string; fingerprint: string; status?: number; type?: string; body?: string; location?: string } | null;
-    if (!previous) { problem(res, 409, 'IDEMPOTENCY_IN_PROGRESS', 'Une requête avec cette clé vient d’expirer ; réessayez.'); return true; }
-    if (previous.fingerprint !== fingerprint) { problem(res, 422, 'IDEMPOTENCY_KEY_REUSED', 'Cette clé d’idempotence a déjà servi pour une autre requête.'); return true; }
-    if (previous.state === 'en_cours') { problem(res, 409, 'IDEMPOTENCY_IN_PROGRESS', 'Cette requête est déjà en cours de traitement.'); return true; }
+    const previous = JSON.parse((await redis.get(redisKey)) ?? 'null') as {
+      state: string;
+      fingerprint: string;
+      status?: number;
+      type?: string;
+      body?: string;
+      location?: string;
+    } | null;
+    if (!previous) {
+      problem(
+        res,
+        409,
+        'IDEMPOTENCY_IN_PROGRESS',
+        'Une requête avec cette clé vient d’expirer ; réessayez.',
+      );
+      return true;
+    }
+    if (previous.fingerprint !== fingerprint) {
+      problem(
+        res,
+        422,
+        'IDEMPOTENCY_KEY_REUSED',
+        'Cette clé d’idempotence a déjà servi pour une autre requête.',
+      );
+      return true;
+    }
+    if (previous.state === 'en_cours') {
+      problem(
+        res,
+        409,
+        'IDEMPOTENCY_IN_PROGRESS',
+        'Cette requête est déjà en cours de traitement.',
+      );
+      return true;
+    }
     res.setHeader('Idempotent-Replayed', 'true');
     if (previous.location) res.setHeader('Location', previous.location);
-    res.status(previous.status ?? 200).type(previous.type ?? 'application/json').send(previous.body ?? '');
+    res
+      .status(previous.status ?? 200)
+      .type(previous.type ?? 'application/json')
+      .send(previous.body ?? '');
     return true;
   }
   let stored = false;
   const store = (body: unknown): void => {
-    if (stored) return; stored = true;
+    if (stored) return;
+    stored = true;
     const status = res.statusCode;
     if (status >= 500 || status === 429) void redis.del(redisKey);
-    else void redis.set(redisKey, JSON.stringify({ state: 'terminee', fingerprint, status, type: String(res.get('Content-Type') ?? 'application/json').split(';')[0], body: typeof body === 'string' ? redactSecrets(body) : '', location: res.get('Location') ?? undefined }), 'EX', 86_400);
+    else
+      void redis.set(
+        redisKey,
+        JSON.stringify({
+          state: 'terminee',
+          fingerprint,
+          status,
+          type: String(res.get('Content-Type') ?? 'application/json').split(';')[0],
+          body: typeof body === 'string' ? redactSecrets(body) : '',
+          location: res.get('Location') ?? undefined,
+        }),
+        'EX',
+        86_400,
+      );
   };
   const send = res.send.bind(res) as (body?: unknown) => Response;
-  res.send = ((body?: unknown): Response => { store(body); return send(body); }) as typeof res.send;
+  res.send = ((body?: unknown): Response => {
+    store(body);
+    return send(body);
+  }) as typeof res.send;
   const end = res.end.bind(res) as (...args: unknown[]) => Response;
-  res.end = ((...args: unknown[]): Response => { store(undefined); return end(...args); }) as typeof res.end;
+  res.end = ((...args: unknown[]): Response => {
+    store(undefined);
+    return end(...args);
+  }) as typeof res.end;
   return false;
 }
 
-function problem(res: Response, status: number, code: string, detail: string, extra: Record<string, unknown> = {}): Response {
-  return res.status(status).type('application/problem+json').json({ type: `https://sdn.local/errors/${code}`, title: status === 401 ? 'Authentification requise' : 'Requête refusée', status, code, detail, ...extra });
+function problem(
+  res: Response,
+  status: number,
+  code: string,
+  detail: string,
+  extra: Record<string, unknown> = {},
+): Response {
+  return res
+    .status(status)
+    .type('application/problem+json')
+    .json({
+      type: `https://sdn.local/errors/${code}`,
+      title: status === 401 ? 'Authentification requise' : 'Requête refusée',
+      status,
+      code,
+      detail,
+      ...extra,
+    });
 }
-function parseCookies(header: string): Record<string, string> { return Object.fromEntries(header.split(';').map((part) => part.trim().split('=').map(decodeURIComponent)).filter((pair) => pair.length === 2) as [string, string][]); }
-function safeEqual(left: string, right: string): boolean { const a = createHash('sha256').update(left).digest(); const b = createHash('sha256').update(right).digest(); return timingSafeEqual(a, b); }
+function parseCookies(header: string): Record<string, string> {
+  return Object.fromEntries(
+    header
+      .split(';')
+      .map((part) => part.trim().split('=').map(decodeURIComponent))
+      .filter((pair) => pair.length === 2) as [string, string][],
+  );
+}
+function safeEqual(left: string, right: string): boolean {
+  const a = createHash('sha256').update(left).digest();
+  const b = createHash('sha256').update(right).digest();
+  return timingSafeEqual(a, b);
+}
 /** Un secret ne doit jamais être conservé dans le cache de rejeu : le rejeu renvoie la réponse sans le mot de passe initial. */
 function redactSecrets(raw: string): string {
-  try { const value = JSON.parse(raw) as Record<string, unknown>; if (value && typeof value === 'object' && 'mot_de_passe_initial' in value) { delete value.mot_de_passe_initial; value.mot_de_passe_initial_masque = true; return JSON.stringify(value); } } catch { /* corps non JSON : conservé tel quel */ }
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (value && typeof value === 'object' && 'mot_de_passe_initial' in value) {
+      delete value.mot_de_passe_initial;
+      value.mot_de_passe_initial_masque = true;
+      return JSON.stringify(value);
+    }
+  } catch {
+    /* corps non JSON : conservé tel quel */
+  }
   return raw;
 }
-function userDto(user: User): Record<string, unknown> { return { id: user.id, nom: user.nom, email: user.email, role: user.role, doit_changer_mot_de_passe: user.doitChangerMotDePasse }; }
-type DbOperation = { id: string; type: string; cible_type: string; cible_id: string; parametres: unknown; etat_precedent: unknown; etapes: unknown; statut: string; annulee_par_id: string | null; operation_parente_id: string | null; cree_le: Date; debut: Date; fin: Date | null; duree_ms: number | null; erreur: unknown };
-type DbMachine = { id: string; hote_id: string; switch_id: string; nom: string; etat: string; vcpu: number; memoire_mo: number; disque_go: number; image: string; adresse_mac: string; adresse_ip: string | null; port_ovs: string | null; statut_sync: string; version: number; switch_nom?: string; dpid?: string };
-async function selectRows<T extends object>(sql: string, replacements: Record<string, unknown> = {}): Promise<T[]> {
+function userDto(user: User): Record<string, unknown> {
+  return {
+    id: user.id,
+    nom: user.nom,
+    email: user.email,
+    role: user.role,
+    doit_changer_mot_de_passe: user.doitChangerMotDePasse,
+  };
+}
+type DbOperation = {
+  id: string;
+  type: string;
+  cible_type: string;
+  cible_id: string;
+  parametres: unknown;
+  etat_precedent: unknown;
+  etapes: unknown;
+  statut: string;
+  annulee_par_id: string | null;
+  operation_parente_id: string | null;
+  cree_le: Date;
+  debut: Date;
+  fin: Date | null;
+  duree_ms: number | null;
+  erreur: unknown;
+};
+type DbMachine = {
+  id: string;
+  hote_id: string;
+  switch_id: string;
+  nom: string;
+  etat: string;
+  vcpu: number;
+  memoire_mo: number;
+  disque_go: number;
+  image: string;
+  adresse_mac: string;
+  adresse_ip: string | null;
+  port_ovs: string | null;
+  statut_sync: string;
+  version: number;
+  switch_nom?: string;
+  dpid?: string;
+};
+async function selectRows<T extends object>(
+  sql: string,
+  replacements: Record<string, unknown> = {},
+): Promise<T[]> {
   return sequelize.query<T>(sql, { replacements, type: QueryTypes.SELECT });
 }
-function decoded<T>(value: T | string | null): T | null { return value === null ? null : typeof value === 'string' ? JSON.parse(value) as T : value; }
+function decoded<T>(value: T | string | null): T | null {
+  return value === null ? null : typeof value === 'string' ? (JSON.parse(value) as T) : value;
+}
 const ACTIVE_SQL = ACTIVE_STATUSES.map((status) => `'${status}'`).join(',');
 /** RG8 : opération active qui touche déjà une des machines (opération directe ou modèle de politique). */
 async function activeOperationOnMachines(ids: string[]): Promise<string | undefined> {
@@ -190,342 +455,163 @@ async function activeOperationOnMachines(ids: string[]): Promise<string | undefi
   );
   return row?.id;
 }
-function validIdempotency(req: Request): string | undefined { const key = req.get('Idempotency-Key'); return key && /^[A-Za-z0-9._:-]{8,80}$/.test(key) ? key : undefined; }
-async function queueOperation(input: { id?: string; type: string; targetType: string; targetId: string; user: User; params: Record<string, unknown>; snapshot?: unknown; idempotencyKey: string; parentId?: string; transaction?: Transaction }): Promise<{ id: string; duplicate: boolean }> {
-  const existing = await sequelize.query<{ id: string; parametres: unknown }>('SELECT id,parametres FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { replacements: { author: input.user.id, key: input.idempotencyKey }, type: QueryTypes.SELECT, ...(input.transaction ? { transaction: input.transaction } : {}) });
+function validIdempotency(req: Request): string | undefined {
+  const key = req.get('Idempotency-Key');
+  return key && /^[A-Za-z0-9._:-]{8,80}$/.test(key) ? key : undefined;
+}
+async function queueOperation(input: {
+  id?: string;
+  type: string;
+  targetType: string;
+  targetId: string;
+  user: User;
+  params: Record<string, unknown>;
+  snapshot?: unknown;
+  idempotencyKey: string;
+  parentId?: string;
+  transaction?: Transaction;
+}): Promise<{ id: string; duplicate: boolean }> {
+  const existing = await sequelize.query<{ id: string; parametres: unknown }>(
+    'SELECT id,parametres FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1',
+    {
+      replacements: { author: input.user.id, key: input.idempotencyKey },
+      type: QueryTypes.SELECT,
+      ...(input.transaction ? { transaction: input.transaction } : {}),
+    },
+  );
   if (existing[0]) return { id: existing[0].id, duplicate: true };
   const id = input.id ?? randomUUID();
   await sequelize.query(
     `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,operation_parente_id,cle_idempotence,debut)
      VALUES (:id,:type,:targetType,:targetId,:params,:snapshot,JSON_ARRAY(),'en_attente',NULL,:author,:parent,:key,NOW(3))`,
-    { replacements: { id, type: input.type, targetType: input.targetType, targetId: input.targetId, params: JSON.stringify(input.params), snapshot: input.snapshot === undefined ? null : JSON.stringify(input.snapshot), author: input.user.id, parent: input.parentId ?? null, key: input.idempotencyKey }, ...(input.transaction ? { transaction: input.transaction } : {}) },
+    {
+      replacements: {
+        id,
+        type: input.type,
+        targetType: input.targetType,
+        targetId: input.targetId,
+        params: JSON.stringify(input.params),
+        snapshot: input.snapshot === undefined ? null : JSON.stringify(input.snapshot),
+        author: input.user.id,
+        parent: input.parentId ?? null,
+        key: input.idempotencyKey,
+      },
+      ...(input.transaction ? { transaction: input.transaction } : {}),
+    },
   );
   if (!input.transaction) await publishOperation(id, input);
   return { id, duplicate: false };
 }
-async function publishOperation(id: string, input: { type: string; targetType: string; targetId: string; user: User }): Promise<void> {
-  await appendAudit({ authorId: input.user.id, authorEmail: input.user.email, action: 'operation.created', targetType: input.targetType, targetId: input.targetId, operationId: id, after: { type: input.type, statut: 'en_attente' } });
-  await publishSdnEvent({ type: 'operation.updated', minimum_role: 'operateur', data: { id, type: input.type, statut: 'en_attente', cible: { type: input.targetType, id: input.targetId } } });
-  try { await operationsQueue.add('execute', { operationId: id }, { jobId: id, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 }); }
-  catch (error) {
-    await sequelize.query("UPDATE operations SET statut='echec', erreur=:error, fin=NOW(3) WHERE id=:id", { replacements: { id, error: JSON.stringify({ detail: error instanceof Error ? error.message : 'File indisponible.' }) } });
+async function publishOperation(
+  id: string,
+  input: { type: string; targetType: string; targetId: string; user: User },
+): Promise<void> {
+  await appendAudit({
+    authorId: input.user.id,
+    authorEmail: input.user.email,
+    action: 'operation.created',
+    targetType: input.targetType,
+    targetId: input.targetId,
+    operationId: id,
+    after: { type: input.type, statut: 'en_attente' },
+  });
+  await publishSdnEvent({
+    type: 'operation.updated',
+    minimum_role: 'operateur',
+    data: {
+      id,
+      type: input.type,
+      statut: 'en_attente',
+      cible: { type: input.targetType, id: input.targetId },
+    },
+  });
+  try {
+    await operationsQueue.add(
+      'execute',
+      { operationId: id },
+      { jobId: id, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 },
+    );
+  } catch (error) {
+    await sequelize.query(
+      "UPDATE operations SET statut='echec', erreur=:error, fin=NOW(3) WHERE id=:id",
+      {
+        replacements: {
+          id,
+          error: JSON.stringify({
+            detail: error instanceof Error ? error.message : 'File indisponible.',
+          }),
+        },
+      },
+    );
     throw error;
   }
 }
 function setSession(res: Response, user: User): void {
-  const now = Math.floor(Date.now() / 1000); const maxAge = config.SESSION_ABSOLUTE_HOURS * 3600;
-  const token = jwt.sign({ sub: user.id, role: user.role, tv: user.tokenVersion, iat: now, exp: now + Math.min(maxAge, config.JWT_TTL_MINUTES * 60), jti: randomBytes(16).toString('hex') }, privateKey, { algorithm: 'RS256' });
+  const now = Math.floor(Date.now() / 1000);
+  const maxAge = config.SESSION_ABSOLUTE_HOURS * 3600;
+  const token = jwt.sign(
+    {
+      sub: user.id,
+      role: user.role,
+      tv: user.tokenVersion,
+      iat: now,
+      exp: now + Math.min(maxAge, config.JWT_TTL_MINUTES * 60),
+      jti: randomBytes(16).toString('hex'),
+    },
+    privateKey,
+    { algorithm: 'RS256' },
+  );
   const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : '';
-  res.append('Set-Cookie', `sdn_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.min(maxAge, config.JWT_TTL_MINUTES * 60)}${secure}`);
+  res.append(
+    'Set-Cookie',
+    `sdn_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.min(maxAge, config.JWT_TTL_MINUTES * 60)}${secure}`,
+  );
 }
 
-export async function authenticateSessionCookie(cookieHeader: string): Promise<{ user: User; expiresAt: number } | null> {
+export async function authenticateSessionCookie(
+  cookieHeader: string,
+): Promise<{ user: User; expiresAt: number } | null> {
   try {
     const token = parseCookies(cookieHeader).sdn_session;
     if (!token) return null;
     const claims = jwt.verify(token, publicKey, { algorithms: ['RS256'] }) as SessionClaims;
     const user = await User.findByPk(claims.sub);
-    if (!user || user.etat !== 'actif' || user.tokenVersion !== claims.tv || user.doitChangerMotDePasse) return null;
+    if (
+      !user ||
+      user.etat !== 'actif' ||
+      user.tokenVersion !== claims.tv ||
+      user.doitChangerMotDePasse
+    )
+      return null;
     return { user, expiresAt: Number(claims.exp ?? 0) * 1000 };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 const api = express.Router();
-api.get('/health', (_req, res) => res.json({ status: 'ok' }));
-api.get('/ready', async (_req, res) => {
-  try { await User.sequelize?.authenticate(); const controller = await controllerClient.request('/health'); const infra = await infraClient.request('/health'); res.json({ status: 'ready', database: 'ok', controller: 'ok', infra: 'ok', mode: config.INFRA_MODE, details: { controller, infra } }); }
-  catch { res.status(503).json({ status: 'not_ready' }); }
+registerAuthRoutes(api, { problem, redis, dummyPasswordHash, userDto, setSession });
+registerMonitoringRoutes(api, { problem, selectRows, queueOperation, validIdempotency });
+registerMachineRoutes(api, {
+  problem,
+  selectRows,
+  validIdempotency,
+  activeOperationOnMachines,
+  queueOperation,
+  publishOperation,
 });
-api.get('/version', (_req, res) => res.json({ name: 'sdn-platform-api', version: '0.1.0' }));
-api.get('/auth/csrf', (_req, res) => { const value = randomBytes(32).toString('hex'); const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : ''; res.append('Set-Cookie', `sdn_csrf=${value}; SameSite=Strict; Path=/${secure}`); res.json({ csrfToken: value }); });
-const lockedMessage = (until: Date): string => `Compte verrouillé jusqu’au ${until.toISOString()}.`;
-api.post('/auth/login', async (req, res) => {
-  const parsed = loginSchema.safeParse(req.body); if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Vérifiez votre adresse et votre mot de passe.');
-  const email = parsed.data.email.toLowerCase();
-  const user = await User.findOne({ where: { email } });
-  const audit = (action: string, result: 'succes' | 'refus', extra: Record<string, unknown> = {}): Promise<void> => appendAudit({ authorId: user?.id ?? null, authorEmail: email, action, targetType: 'utilisateur', targetId: user?.id ?? email, result, ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '', ...extra });
-  // RG1/CU1 : le verrou est vérifié AVANT le mot de passe. Pendant le blocage, la réponse est la même quel que soit le mot de passe.
-  if (user && user.etat === 'actif' && user.verrouilleJusqua && user.verrouilleJusqua.getTime() > Date.now()) {
-    try { await argon2.verify(user.motDePasseHash, parsed.data.password); } catch { /* temps constant : le résultat est ignoré */ }
-    await audit('auth.login_blocked', 'refus');
-    return problem(res, 423, 'AUTH_ACCOUNT_LOCKED', lockedMessage(user.verrouilleJusqua));
-  }
-  if (user && user.verrouilleJusqua && user.verrouilleJusqua.getTime() <= Date.now()) { user.tentativesEchec = 0; user.verrouilleJusqua = null; await user.save(); }
-  const hash = user?.motDePasseHash ?? dummyPasswordHash;
-  let valid = false; try { valid = await argon2.verify(hash, parsed.data.password); } catch { valid = false; }
-  if (!user || user.etat !== 'actif' || !valid) {
-    let locked = false;
-    if (user && user.etat === 'actif') {
-      user.tentativesEchec += 1;
-      if (user.tentativesEchec >= config.LOGIN_MAX_FAILURES) { user.verrouilleJusqua = new Date(Date.now() + config.LOGIN_LOCK_MINUTES * 60_000); locked = true; }
-      await user.save();
-    }
-    await audit('auth.login_failed', 'refus', locked ? { after: { verrouille_jusqua: user?.verrouilleJusqua?.toISOString() } } : {});
-    if (locked && user?.verrouilleJusqua) return problem(res, 423, 'AUTH_ACCOUNT_LOCKED', lockedMessage(user.verrouilleJusqua));
-    return problem(res, 401, 'AUTH_INVALID_CREDENTIALS', 'Adresse ou mot de passe incorrect.');
-  }
-  user.tentativesEchec = 0; user.verrouilleJusqua = null; user.derniereConnexion = new Date(); await user.save();
-  // Une connexion réussie ne compte pas : seules les tentatives infructueuses épuisent la fenêtre de limitation.
-  for (const key of (res.locals.loginLimiterKeys as string[] | undefined) ?? []) await refund(redis, key);
-  await audit('auth.login', 'succes');
-  setSession(res, user); return res.json({ user: userDto(user) });
-});
-api.get('/auth/me', (req, res) => res.json({ user: userDto(req.user as User) }));
-api.post('/auth/logout', async (req, res) => { const user = req.user as User; user.tokenVersion += 1; await user.save(); await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'auth.logout', targetType: 'utilisateur', targetId: user.id, ip: req.ip ?? '', userAgent: req.get('user-agent') ?? '' }); const secure = config.COOKIE_SECURE === 'true' ? '; Secure' : ''; res.append('Set-Cookie', `sdn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`); res.json({ ok: true }); });
-api.post('/auth/change-password', async (req, res) => {
-  const parsed = changePasswordSchema.safeParse(req.body);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Le nouveau mot de passe doit contenir au moins 12 caractères.');
-  const user = req.user as User; if (!await argon2.verify(user.motDePasseHash, parsed.data.currentPassword)) return problem(res, 422, 'AUTH_INVALID_CREDENTIALS', 'Mot de passe actuel incorrect.');
-  user.motDePasseHash = await argon2.hash(parsed.data.newPassword, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 }); user.doitChangerMotDePasse = false; user.tokenVersion += 1; await user.save();
-  await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'auth.password_changed', targetType: 'utilisateur', targetId: user.id });
-  setSession(res, user); res.json({ user: userDto(user) });
-});
-api.get('/topology', async (_req, res) => {
-  try {
-    const [infra, observedSwitches, observedLinks, hosts, desiredSwitches, desiredMachines, desiredLinks, latestPorts] = await Promise.all([
-      infraClient.request<{ bridges: Array<Record<string, unknown>>; vms: Array<Record<string, unknown>> }>('/inspect'),
-      controllerClient.request<Array<Record<string, unknown>>>('/switches'), controllerClient.request<Array<Record<string, unknown>>>('/links'),
-      selectRows<Record<string, unknown>>("SELECT id,nom,mode,etat,derniere_vue FROM hotes WHERE supprime_le IS NULL ORDER BY nom"),
-      selectRows<Record<string, unknown>>("SELECT * FROM switches WHERE supprime_le IS NULL ORDER BY nom"),
-      selectRows<DbMachine>("SELECT * FROM machines WHERE supprime_le IS NULL ORDER BY nom"),
-      selectRows<Record<string, unknown>>("SELECT * FROM liens WHERE supprime_le IS NULL ORDER BY id"),
-      readLatestPorts().catch(() => null),
-    ]);
-    const ruleCounts = new Map((await selectRows<{ switch_id: string; total: number }>("SELECT switch_id, COUNT(*) AS total FROM regles_flux WHERE etat='applique' GROUP BY switch_id")).map((row) => [row.switch_id, Number(row.total)]));
-    const throughputs = linkThroughputs(desiredLinks as never, desiredSwitches as never, observedLinks as never, latestPorts?.ports ?? null);
-    const bridgeByName = new Map(infra.bridges.map((bridge) => [String(bridge.name), bridge]));
-    const actualVmById = new Map(infra.vms.map((vm) => [String(vm.id), vm]));
-    const switchById = new Map(desiredSwitches.map((sw) => [String(sw.id), sw]));
-    const switches = desiredSwitches.map((sw) => {
-      const connected = observedSwitches.some((item) => item.dpid === sw.dpid && item.connected === true);
-      const bridge = bridgeByName.get(String(sw.nom));
-      return { id: sw.id, nom: sw.nom, dpid: sw.dpid, ui_position: sw.ui_position ?? null, etat: connected ? 'actif' : 'deconnecte', statut_sync: bridge ? sw.statut_sync : 'ecart', nombre_regles: ruleCounts.get(String(sw.id)) ?? 0, ports: bridge?.ports ?? [] };
-    });
-    const machines = desiredMachines.map((machine) => {
-      const actual = actualVmById.get(machine.id);
-      return { ...machine, ip: machine.adresse_ip, mac: machine.adresse_mac, switch_id: machine.switch_id, etat: actual?.state === 'running' ? 'demarree' : actual ? 'arretee' : machine.etat, statut_sync: actual ? machine.statut_sync : 'ecart', vcpu: machine.vcpu, memoire_mo: machine.memoire_mo };
-    });
-    const links = desiredLinks.map((link, index) => {
-      const a = switchById.get(String(link.extremite_a_id)); const b = switchById.get(String(link.extremite_b_id));
-      const observed = observedLinks.find((candidate) => {
-        const from = candidate.src as { dpid?: string } | undefined; const to = candidate.dst as { dpid?: string } | undefined;
-        return Boolean(a && b && ((from?.dpid === a.dpid && to?.dpid === b.dpid) || (from?.dpid === b.dpid && to?.dpid === a.dpid)));
-      });
-      return { id: link.id, type: link.type, etat: observed && (observed as { state?: string }).state === 'up' ? 'actif' : 'en_panne', statut_sync: observed ? link.statut_sync : 'ecart', src: observed ? (observed as { src: unknown }).src : { dpid: a?.dpid }, dst: observed ? (observed as { dst: unknown }).dst : { dpid: b?.dpid }, debit_mbps: throughputs.get(String(link.id)) ? Number(((throughputs.get(String(link.id))?.total_bps ?? 0) / 1_000_000).toFixed(3)) : null, a_id: link.extremite_a_id, b_id: link.extremite_b_id, debit_max_mbps: link.debit_max_mbps ?? null, index };
-    });
-    const ecarts = [...switches, ...machines, ...links].filter((item) => item.statut_sync === 'ecart').map((item) => ({ cible_id: item.id, statut: 'ecart' }));
-    res.json({ version: Date.now(), hotes: hosts, switches, machines, liens: links, ecarts });
-  } catch (error) { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: error instanceof Error ? error.message : 'Adaptateur indisponible.' }); }
-});
-api.get('/metrics/summary', async (_req, res) => {
-  try {
-    const [inspect, switches, flowCount, pending, history, alerts] = await Promise.all([
-      infraClient.request<{ bridges: unknown[]; vms: Array<{ state: string }> }>('/inspect'), controllerClient.request<Array<{ connected: boolean }>>('/switches'),
-      selectRows<{ total: number }>("SELECT COUNT(*) AS total FROM regles_flux WHERE etat='applique'"), selectRows<{ total: number }>("SELECT COUNT(*) AS total FROM operations WHERE statut IN ('en_attente','validation','application','verification','retour_arriere')"),
-      readMetricHistory(60), readActiveAlerts(),
-    ]);
-    const latest = history.at(-1);
-    const first = history[0];
-    // Sans base de comparaison significative (compteurs à zéro au départ), aucun pourcentage n'est affiché.
-    const trend = (start: number | undefined, end: number | undefined, floor: number): number | null => start !== undefined && end !== undefined && start >= floor ? Number((((end - start) / start) * 100).toFixed(1)) : null;
-    res.json({ machines_actives: inspect.vms.filter((vm) => vm.state === 'running').length, switches_connectes: switches.filter((item) => item.connected).length, regles_actives: flowCount[0]?.total ?? 0, alertes_ouvertes: alerts.length, operations_en_cours: pending[0]?.total ?? 0, debit_total_bps: latest?.debit_total_bps ?? 0, tendances: { machines: trend(first?.machines_actives, latest?.machines_actives, 1), debit: trend(first?.debit_total_bps, latest?.debit_total_bps, 10_000) } });
-  } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE' }); }
-});
-const RETENTION_MINUTES = METRICS_RETENTION_HOURS * 60;
-const historyQuery = z.object({ minutes: z.coerce.number().int().min(1).max(RETENTION_MINUTES).default(60) });
-api.get('/metrics/history', async (req, res) => {
-  const parsed = historyQuery.safeParse(req.query);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', `La fenêtre doit être comprise entre 1 et ${RETENTION_MINUTES} minutes (24 h).`);
-  try { const items = await readMetricHistory(parsed.data.minutes); res.json({ items, total: items.length, retention_minutes: RETENTION_MINUTES }); }
-  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de métriques indisponible.' }); }
-});
-api.get('/metrics', async (req, res) => {
-  const parsed = historyQuery.safeParse(req.query);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', `La fenêtre doit être comprise entre 1 et ${RETENTION_MINUTES} minutes (24 h).`);
-  try {
-    const items = await readMetricHistory(parsed.data.minutes);
-    res.json({ items, total: items.length, fenetre_minutes: parsed.data.minutes, retention_minutes: RETENTION_MINUTES, dernier: items.at(-1) ?? null });
-  } catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de métriques indisponible.' }); }
-});
-const alertsQuery = z.object({ statut: z.enum(['ouverte', 'resolue', 'toutes']).default('ouverte'), limit: z.coerce.number().int().min(1).max(500).default(100) });
-api.get('/alerts', async (req, res) => {
-  const parsed = alertsQuery.safeParse(req.query);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Filtre d’alertes invalide (statut : ouverte, resolue ou toutes).');
-  try { const items = await listAlerts(parsed.data.statut, parsed.data.limit); res.json({ items, total: items.length }); }
-  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'État des alertes indisponible.' }); }
-});
-api.get('/reconciliation', async (_req, res) => {
-  try { res.json({ rapport: await readLastReport() }); }
-  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Rapport de réconciliation indisponible.' }); }
-});
-api.post('/reconciliation/run', async (req, res) => {
-  try {
-    const report = await runReconciliation();
-    await appendAudit({ authorId: req.user?.id ?? null, authorEmail: req.user?.email ?? 'systeme@sdn.local', action: 'reconciliation.run', targetType: 'hotes', targetId: report.host_id, after: { report_id: report.id, ecarts: report.total } });
-    return res.status(202).json({ status: 'terminee', rapport: report });
-  } catch (error) { return res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: error instanceof Error ? error.message : 'Réconciliation indisponible.' }); }
-});
-const fixBody = z.object({ cibles: z.array(z.object({ type: z.enum(['switch', 'machine', 'link', 'flow']), id: z.string().min(1).max(80) }).strict()).min(1).max(200).optional() }).strict();
-api.get('/reconciliation/history', async (req, res) => {
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20) || 20));
-  try { const items = await readHistory(limit); res.json({ items, total: items.length }); }
-  catch { res.status(503).json({ code: 'ADAPTER_UNAVAILABLE', detail: 'Historique de réconciliation indisponible.' }); }
-});
-api.post('/reconciliation/fix', async (req, res) => {
-  const key = validIdempotency(req);
-  if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
-  const report = await readLastReport();
-  if (!report) return problem(res, 409, 'RECONCILIATION_NOT_RUN', 'Lancez une comparaison avant de demander une correction.');
-  if (!report.total) return problem(res, 409, 'NO_DRIFT_FOUND', 'Aucun écart à corriger.');
-  const selection = fixBody.safeParse(req.body ?? {});
-  if (!selection.success) return problem(res, 422, 'VALIDATION_FAILED', 'La sélection d’écarts à corriger est invalide.', { violations: selection.error.issues });
-  const cibles = selection.data.cibles;
-  if (cibles) {
-    const fixable = new Set(report.ecarts.filter((item) => item.corrigeable && item.kind !== 'NON_GERE').map((item) => `${item.type}:${item.id}`));
-    const unknown = cibles.filter((item) => !fixable.has(`${item.type}:${item.id}`));
-    if (unknown.length) return problem(res, 422, 'DRIFT_NOT_FIXABLE', 'Certains écarts choisis n’existent pas dans le dernier rapport ou ne sont pas corrigeables.', { cibles: unknown });
-  }
-  const [busyHost] = await selectRows<{ id: string }>(`SELECT id FROM operations WHERE type='reconcilier' AND cible_id=:host AND statut IN (${ACTIVE_SQL}) LIMIT 1`, { host: report.host_id });
-  if (busyHost) return problem(res, 409, 'TARGET_BUSY', 'Une correction est déjà en cours sur cet hôte.', { operation_id: busyHost.id });
-  const result = await queueOperation({ type: 'reconcilier', targetType: 'hotes', targetId: report.host_id, user: req.user!, params: { report_id: report.id, ...(cibles ? { cibles } : {}) }, idempotencyKey: key });
-  return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate });
-});
-api.get('/operations', async (_req, res) => {
-  const items = await selectRows<DbOperation>('SELECT * FROM operations ORDER BY cree_le DESC LIMIT 100');
-  res.json({ items: items.map((item) => ({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) })), total: items.length });
-});
-
-api.get('/topology/machines', async (_req, res) => {
-  const items = await selectRows<DbMachine>('SELECT m.*,s.nom AS switch_nom,s.dpid FROM machines m LEFT JOIN switches s ON s.id=m.switch_id WHERE m.supprime_le IS NULL ORDER BY m.nom');
-  res.json({ items, total: items.length });
-});
-api.post('/topology/machines', async (req, res) => {
-  const parsed = createMachineSchema.safeParse(req.body);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les paramètres de la machine sont invalides.', { violations: parsed.error.issues });
-  const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis (8 à 80 caractères).');
-  const existing = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
-  if (existing[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${existing[0].id}`).json({ operation_id: existing[0].id, status: 'en_attente', duplicate: true });
-  const input = parsed.data; const id = randomUUID(); let mac = ''; const operationId = randomUUID(); let machineIp = '';
-  try {
-    await sequelize.transaction(async (transaction) => {
-      const [host] = await sequelize.query<{ id: string }>('SELECT id FROM hotes WHERE id=:id AND supprime_le IS NULL LIMIT 1 FOR UPDATE', { replacements: { id: input.hote_id }, type: QueryTypes.SELECT, transaction });
-      const [sw] = await sequelize.query<{ id: string; hote_id: string }>('SELECT id,hote_id FROM switches WHERE id=:id AND supprime_le IS NULL LIMIT 1', { replacements: { id: input.switch_id }, type: QueryTypes.SELECT, transaction });
-      if (!host || !sw || sw.hote_id !== host.id) throw new Error('HOST_OR_SWITCH_NOT_FOUND');
-      const [count] = await sequelize.query<{ total: number }>('SELECT COUNT(*) AS total FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
-      if ((count?.total ?? 0) >= config.MAX_MACHINES_PER_HOST) throw new Error('QUOTA_EXCEEDED');
-      // Le verrou de ligne sur l'hôte (premier SELECT ci-dessus, FOR UPDATE) sérialise les attributions : le cliché de lecture n'est pris qu'après l'obtention du verrou.
-      const addresses = await sequelize.query<{ adresse_ip: string | null }>('SELECT adresse_ip FROM machines WHERE hote_id=:host AND supprime_le IS NULL', { replacements: { host: input.hote_id }, type: QueryTypes.SELECT, transaction });
-      const freeIp = pickFreeIp(addresses.map((item) => item.adresse_ip));
-      if (!freeIp) throw new Error('QUOTA_EXCEEDED');
-      machineIp = freeIp;
-      const macs = await sequelize.query<{ adresse_mac: string }>('SELECT adresse_mac FROM machines', { type: QueryTypes.SELECT, transaction });
-      mac = pickFreeMac(new Set(macs.map((item) => item.adresse_mac)));
-      await sequelize.query(
-        `INSERT INTO machines (id,hote_id,switch_id,nom,etat,vcpu,memoire_mo,disque_go,image,adresse_mac,adresse_ip,port_ovs,statut_sync)
-         VALUES (:id,:host,:switch,:name,'creee',:vcpu,:memory,:disk,:image,:mac,:ip,:port,'a_appliquer')`,
-        { replacements: { id, host: input.hote_id, switch: input.switch_id, name: input.nom, vcpu: input.vcpu, memory: input.memoire_mo, disk: input.disque_go, image: input.image, mac, ip: machineIp, port: `v-${input.nom}` }, transaction },
-      );
-      await sequelize.query(
-        `INSERT INTO operations (id,type,cible_type,cible_id,parametres,etat_precedent,etapes,statut,erreur,auteur_id,cle_idempotence,debut)
-         VALUES (:id,'creer_machine','machines',:target,:params,NULL,JSON_ARRAY(),'en_attente',NULL,:author,:key,NOW(3))`,
-        { replacements: { id: operationId, target: id, params: JSON.stringify({ demarrer: true, switch_id: input.switch_id }), author: req.user?.id, key }, transaction },
-      );
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message === 'QUOTA_EXCEEDED') return problem(res, 409, 'QUOTA_EXCEEDED', `La limite de ${config.MAX_MACHINES_PER_HOST} machines par hôte est atteinte.`);
-    if (error instanceof Error && error.message === 'HOST_OR_SWITCH_NOT_FOUND') return problem(res, 422, 'VALIDATION_FAILED', 'Choisissez un hôte et un switch existants sur le même hôte.');
-    const unique = uniqueViolation(error) ?? '';
-    if (unique.includes('uq_machine_actif_ip') || unique.includes('adresse_mac')) return problem(res, 409, 'TARGET_BUSY', 'Une autre création a réservé la même adresse ; réessayez.');
-    if (unique.includes('uq_machine_actif_nom')) return problem(res, 409, 'NAME_ALREADY_USED', 'Ce nom de machine est déjà utilisé sur cet hôte.');
-    throw error;
-  }
-  const operationInput = { type: 'creer_machine', targetType: 'machines', targetId: id, user: req.user as User };
-  await publishOperation(operationId, operationInput);
-  await sequelize.query('UPDATE machines SET statut_sync=\'a_appliquer\' WHERE id=:id', { replacements: { id } });
-  return res.status(202).setHeader('Location', `/api/v1/operations/${operationId}`).json({ operation_id: operationId, machine_id: id, status: 'en_attente' });
-});
-for (const [verb, path, opType] of [['start', '/start', 'demarrer_machine'], ['stop', '/stop', 'arreter_machine']] as const) {
-  api.post(`/topology/machines/:id${path}`, async (req, res) => {
-    const key = validIdempotency(req); if (!key) return problem(res, 422, 'VALIDATION_FAILED', 'L’en-tête Idempotency-Key est requis.');
-    const machineId = typeof req.params.id === 'string' ? req.params.id : '';
-    const machine = await selectRows<DbMachine>('SELECT * FROM machines WHERE id=:id AND supprime_le IS NULL LIMIT 1', { id: machineId });
-    if (!machine[0]) return problem(res, 404, 'NOT_FOUND', 'Machine introuvable.');
-    const duplicate = await selectRows<{ id: string }>('SELECT id FROM operations WHERE auteur_id=:author AND cle_idempotence=:key LIMIT 1', { author: req.user?.id, key });
-    if (duplicate[0]) return res.status(202).setHeader('Location', `/api/v1/operations/${duplicate[0].id}`).json({ operation_id: duplicate[0].id, status: 'en_attente', duplicate: true });
-    const busy = await activeOperationOnMachines([machineId]);
-    if (busy) return problem(res, 409, 'TARGET_BUSY', 'Une opération est déjà en cours sur cette machine.', { operation_id: busy });
-    const result = await queueOperation({ type: opType, targetType: 'machines', targetId: machineId, user: req.user as User, params: {}, snapshot: { etat: machine[0].etat }, idempotencyKey: key });
-    return res.status(202).setHeader('Location', `/api/v1/operations/${result.id}`).json({ operation_id: result.id, status: 'en_attente', duplicate: result.duplicate, action: verb });
-  });
-}
 registerTopologyRoutes(api, { problem, selectRows, queueOperation, validIdempotency, redis });
 registerFlowRoutes(api, { problem, selectRows, queueOperation, validIdempotency });
-
-registerPolicyRoutes(api, { problem, selectRows, validIdempotency, publishOperation, activeOperationOnMachines });
-
-api.get('/connectivity/probe', async (req, res) => {
-  if (config.INFRA_MODE !== 'simulated') return problem(res, 501, 'NOT_IMPLEMENTED', 'La sonde de connectivité n’est pas disponible en mode réel : seule la présence des flux est vérifiée.');
-  const src = String(req.query.src ?? ''); const dst = String(req.query.dst ?? '');
-  const machines = await selectRows<{ id: string; nom: string }>('SELECT id,nom FROM machines WHERE supprime_le IS NULL AND (id IN (:src,:dst) OR nom IN (:src,:dst))', { src, dst });
-  const source = machines.find((item) => item.id === src || item.nom === src); const destination = machines.find((item) => item.id === dst || item.nom === dst);
-  if (!source || !destination) return problem(res, 404, 'NOT_FOUND', 'Machine source ou destination introuvable.');
-  const result = await simulatorClient.request<Record<string, unknown>>(`/sim/probe?src=${encodeURIComponent(source.id)}&dst=${encodeURIComponent(destination.id)}${req.query.proto ? `&proto=${encodeURIComponent(String(req.query.proto))}` : ''}${req.query.port ? `&port=${encodeURIComponent(String(req.query.port))}` : ''}`);
-  res.json(result);
+registerPolicyRoutes(api, {
+  problem,
+  selectRows,
+  validIdempotency,
+  publishOperation,
+  activeOperationOnMachines,
 });
-
-const simulatorFaultSchema = z.object({
-  kind: z.enum(['latency', 'fail_next', 'fail_endpoint', 'partition', 'switch_disconnect', 'link_down', 'controller_restart', 'drift_remove_flow', 'drift_add_foreign_flow', 'drift_add_managed_flow', 'drift_modify_flow', 'drift_remove_vm', 'drift_remove_bridge', 'drift_remove_link', 'vm_crash']),
-  params: z.record(z.string(), z.unknown()).default({}),
-}).strict();
-api.post('/simulator/faults', async (req, res) => {
-  if (config.INFRA_MODE !== 'simulated') return problem(res, 404, 'NOT_FOUND', 'L’injection de pannes n’existe qu’en mode simulé.');
-  const parsed = simulatorFaultSchema.safeParse(req.body);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Le scénario de panne est invalide.', { violations: parsed.error.issues });
-  const result = await simulatorClient.request<Record<string, unknown>>('/sim/faults', { method: 'POST', body: JSON.stringify(parsed.data) });
-  res.status(201).json(result);
-});
-api.delete('/simulator/faults/:id', async (req, res) => {
-  if (config.INFRA_MODE !== 'simulated') return problem(res, 404, 'NOT_FOUND', 'L’injection de pannes n’existe qu’en mode simulé.');
-  if (config.INFRA_MODE !== 'simulated') return problem(res, 409, 'VALIDATION_FAILED', 'L’injection de pannes est disponible uniquement en mode simulé.');
-  await simulatorClient.request(`/sim/faults/${encodeURIComponent(String(req.params.id))}`, { method: 'DELETE' });
-  res.status(204).end();
-});
-
-api.get('/users', async (_req, res) => {
-  const items = await User.findAll({ where: { etat: ['actif', 'desactive'] }, attributes: ['id', 'nom', 'email', 'role', 'etat', 'derniereConnexion', 'doitChangerMotDePasse'], order: [['nom', 'ASC']] });
-  res.json({ items: items.map((item) => ({ id: item.id, nom: item.nom, email: item.email, role: item.role, etat: item.etat, derniere_connexion: item.derniereConnexion, doit_changer_mot_de_passe: item.doitChangerMotDePasse })), total: items.length });
-});
-api.post('/users', async (req, res) => {
-  const parsed = createUserSchema.safeParse(req.body);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'Les informations du compte sont invalides.', { violations: parsed.error.issues });
-  const initialPassword = randomBytes(24).toString('base64url'); const user = req.user as User;
-  try {
-    const created = await User.create({ nom: parsed.data.nom, email: parsed.data.email.toLowerCase(), role: parsed.data.role, etat: 'actif', motDePasseHash: await argon2.hash(initialPassword, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 }), tentativesEchec: 0, tokenVersion: 1, doitChangerMotDePasse: true });
-    await appendAudit({ authorId: user.id, authorEmail: user.email, action: 'user.created', targetType: 'utilisateur', targetId: created.id, after: { email: created.email, role: created.role } });
-    return res.status(201).json({ user: userDto(created), mot_de_passe_initial: initialPassword });
-  } catch (error) { if (error instanceof Error && /Duplicate entry/.test(error.message)) return problem(res, 409, 'NAME_ALREADY_USED', 'Cette adresse e-mail est déjà utilisée.'); throw error; }
-});
-api.patch('/users/:id', async (req, res) => {
-  const parsed = updateUserSchema.safeParse(req.body);
-  if (!parsed.success) return problem(res, 422, 'VALIDATION_FAILED', 'La mise à jour du compte est invalide.', { violations: parsed.error.issues });
-  const targetId = typeof req.params.id === 'string' ? req.params.id : '';
-  const target = await User.findByPk(targetId);
-  if (!target || target.etat === 'supprime') return problem(res, 404, 'NOT_FOUND', 'Compte introuvable.');
-  if (removesLastAdmin(target, parsed.data, await User.count({ where: { role: 'administrateur', etat: 'actif' } }))) return problem(res, 409, 'LAST_ADMIN', 'La plateforme doit conserver au moins un administrateur actif.');
-  const before = { role: target.role, etat: target.etat };
-  if (parsed.data.role !== undefined) target.role = parsed.data.role;
-  if (parsed.data.etat !== undefined) { target.etat = parsed.data.etat; target.tokenVersion += 1; }
-  await target.save();
-  const actor = req.user as User;
-  await appendAudit({ authorId: actor.id, authorEmail: actor.email, action: 'user.updated', targetType: 'utilisateur', targetId: target.id, before, after: { role: target.role, etat: target.etat } });
-  return res.json({ user: userDto(target), etat: target.etat });
-});
-
-api.get('/operations/:id', async (req, res) => {
-  const [item] = await selectRows<DbOperation>('SELECT * FROM operations WHERE id=:id LIMIT 1', { id: req.params.id });
-  if (!item) return problem(res, 404, 'NOT_FOUND', 'Opération introuvable.');
-  res.json({ ...item, parametres: decoded(item.parametres), etat_precedent: decoded(item.etat_precedent), etapes: decoded(item.etapes), erreur: decoded(item.erreur) });
-});
+registerSimulatorRoutes(api, { problem, selectRows });
+registerUserManagementRoutes(api, { problem, userDto });
+registerOperationReadRoutes(api, { problem, selectRows });
 registerRollbackRoutes(api, { problem, selectRows, validIdempotency, publishOperation });
 registerMetricsRoutes(api, { problem, selectRows });
 
@@ -537,10 +623,19 @@ app.use('/api/v1', api);
 app.use((_req, res) => problem(res, 404, 'NOT_FOUND', 'Cette route n’existe pas.'));
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const known = error as { type?: string; status?: number };
-  if (known.type === 'entity.parse.failed') { problem(res, 400, 'VALIDATION_FAILED', 'Le corps de la requête n’est pas un JSON valide.'); return; }
-  if (known.type === 'entity.too.large') { problem(res, 413, 'VALIDATION_FAILED', 'Le corps de la requête est trop volumineux.'); return; }
-  process.stderr.write(`request=${res.getHeader('X-Request-Id')} error=${error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'unknown'}\n`);
+  if (known.type === 'entity.parse.failed') {
+    problem(res, 400, 'VALIDATION_FAILED', 'Le corps de la requête n’est pas un JSON valide.');
+    return;
+  }
+  if (known.type === 'entity.too.large') {
+    problem(res, 413, 'VALIDATION_FAILED', 'Le corps de la requête est trop volumineux.');
+    return;
+  }
+  process.stderr.write(
+    `request=${res.getHeader('X-Request-Id')} error=${error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'unknown'}\n`,
+  );
   problem(res, 500, 'INTERNAL', 'Une erreur inattendue est survenue.');
 });
-export const declaredRouteKeys = (): string[] => expressRouteKeys(api as unknown as Parameters<typeof expressRouteKeys>[0]);
+export const declaredRouteKeys = (): string[] =>
+  expressRouteKeys(api as unknown as Parameters<typeof expressRouteKeys>[0]);
 export { app, redis, api };

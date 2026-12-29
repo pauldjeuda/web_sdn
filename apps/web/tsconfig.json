@@ -1,5 +1,14 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": ".", "outDir": "dist-types", "jsx": "react-jsx", "module": "ESNext", "moduleResolution": "Bundler", "composite": true, "declaration": true, "declarationMap": false },
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist-types",
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false
+  },
   "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
 }

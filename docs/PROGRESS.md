@@ -90,3 +90,14 @@ Voir [`phases/14.md`](phases/14.md). Page Ressources, service privilégié à ca
 ## 27 décembre 2026 — Phase 15 (interface et éditeur 3D)
 
 Voir [`phases/15.md`](phases/15.md). Nouveau thème, accueil refait, topologie construite par glisser-déposer d’icônes 3D.
+
+## 29 décembre 2026 — Correctifs du mode réel (non validés sur KVM)
+
+- L'agent crée une image NoCloud par VM avec le MAC et l'adresse IPv4 `/24`, un compte `sdn` et un mot de passe aléatoire conservé en mode `0600`. L'ISO est attachée en disque virtio en lecture seule et supprimée avec la VM. `sudo sdnctl vm-password` affiche le mot de passe.
+- Les dossiers des images et disques sont détenus par `sdnagent`, partagés en lecture/exécution avec le groupe QEMU (`2750`) ; les fichiers disque conservent l'écriture de groupe nécessaire à QEMU.
+- Le XML libvirt active ACPI, ajoute une console VNC liée à `127.0.0.1` et une carte VGA. L'agent expose le relais binaire VNC sous authentification Bearer; le proxy API envoie le certificat client mTLS.
+- Les routes de `app.ts` sont réparties par domaine (authentification, supervision, machines, simulateur, utilisateurs et opérations). Prettier a reformatté 208 fichiers dans ce checkout; les artefacts OpenAPI restent gérés par leur générateur.
+- Vérifications locales : `npm ci` réussi (0 vulnérabilité), `npm run lint`, `npm run typecheck`, Prettier et les tests ciblés console/configuration/OpenAPI (11/11) réussis. `npm audit --audit-level=low` : 0 vulnérabilité.
+- `npm run check` : 80 tests réussis, 6 ignorés, 3 échecs et 2 erreurs dans `adapter-client.test.ts` et `resources.test.ts` sous Windows (Bash/WSL absent, chemins Linux et sockets Unix). Ces mêmes limites étaient présentes à l'état de référence. `npm run package:deb` est bloqué par WSL non installé.
+- Les tests Python, Ruff et mypy n'ont pas pu être lancés : l'environnement ne contient que Python 3.14, alors que les services exigent Python 3.12, et les outils Python sont absents. `py_compile` des fichiers agent modifiés a réussi.
+- La recette KVM, `npm run test:int` et `npm run e2e` n'ont pas été lancés : aucun hôte KVM n'est disponible et la plateforme n'a pas été démarrée. Le mode réel reste **NON VALIDÉ EN ENVIRONNEMENT RÉEL**.

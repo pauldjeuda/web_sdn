@@ -3,34 +3,56 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { admin, sleep, type Client } from './harness.js';
 
 const TERMINAL = ['appliquee', 'refusee', 'annulee', 'echec'];
-let a: Client; let redis: Redis;
+let a: Client;
+let redis: Redis;
 let machines: Record<string, { id: string; etat: string }>;
 const faults: string[] = [];
 
 async function waitOperation(id: string, timeoutMs = 25_000): Promise<any> {
-  const end = Date.now() + timeoutMs; let last: any;
+  const end = Date.now() + timeoutMs;
+  let last: any;
   let status = 0;
   while (Date.now() < end) {
-    const reply = await a.get(`/operations/${id}`); status = reply.status; last = reply.json;
-    if (status === 429) { await sleep(2000); continue; } // limitation de débit : on ralentit au lieu de conclure à un échec
+    const reply = await a.get(`/operations/${id}`);
+    status = reply.status;
+    last = reply.json;
+    if (status === 429) {
+      await sleep(2000);
+      continue;
+    } // limitation de débit : on ralentit au lieu de conclure à un échec
     if (last && TERMINAL.includes(last.statut)) return last;
     await sleep(300);
   }
   throw new Error(`Opération ${id} non terminée : statut=${last?.statut} http=${status}`);
 }
 async function fault(kind: string, params: Record<string, unknown> = {}): Promise<string> {
-  const reply = await a.post('/simulator/faults', { kind, params }); expect(reply.status).toBe(201); faults.push(reply.json.id); return reply.json.id;
+  const reply = await a.post('/simulator/faults', { kind, params });
+  expect(reply.status).toBe(201);
+  faults.push(reply.json.id);
+  return reply.json.id;
 }
-async function clearFaults(): Promise<void> { for (const id of faults.splice(0)) await a.request('DELETE', `/simulator/faults/${id}`); }
-const isolate = (ids: string[]) => a.post('/policies/apply', { code: 'isolation', parametres: { machines: ids, mode: 'totale' } });
+async function clearFaults(): Promise<void> {
+  for (const id of faults.splice(0)) await a.request('DELETE', `/simulator/faults/${id}`);
+}
+const isolate = (ids: string[]) =>
+  a.post('/policies/apply', { code: 'isolation', parametres: { machines: ids, mode: 'totale' } });
 
 beforeAll(async () => {
-  a = await admin(); redis = new Redis('redis://127.0.0.1:6379', { maxRetriesPerRequest: 1 });
-  const list = (await a.get('/topology/machines')).json.items as Array<{ id: string; nom: string; etat: string }>;
+  a = await admin();
+  redis = new Redis('redis://127.0.0.1:6379', { maxRetriesPerRequest: 1 });
+  const list = (await a.get('/topology/machines')).json.items as Array<{
+    id: string;
+    nom: string;
+    etat: string;
+  }>;
   machines = Object.fromEntries(list.map((m) => [m.nom, m]));
-  for (const name of ['vm1', 'vm2', 'vm5']) expect(machines[name], `machine ${name} du jeu de données`).toBeTruthy();
+  for (const name of ['vm1', 'vm2', 'vm5'])
+    expect(machines[name], `machine ${name} du jeu de données`).toBeTruthy();
 });
-afterAll(async () => { await clearFaults(); redis.disconnect(); });
+afterAll(async () => {
+  await clearFaults();
+  redis.disconnect();
+});
 
 describe('RG7/RG8 · cycle de vie des opérations', () => {
   it('RG7 succès : en_attente → … → appliquee, étapes tracées, puis retour arrière complet', async () => {
@@ -38,7 +60,9 @@ describe('RG7/RG8 · cycle de vie des opérations', () => {
     expect(reply.status).toBe(202);
     const done = await waitOperation(reply.json.operation_id);
     expect(done.statut).toBe('appliquee');
-    expect(done.etapes.map((s: any) => s.nom)).toEqual(expect.arrayContaining(['validation', 'application', 'verification']));
+    expect(done.etapes.map((s: any) => s.nom)).toEqual(
+      expect.arrayContaining(['validation', 'application', 'verification']),
+    );
     const rollback = await a.post(`/operations/${reply.json.operation_id}/rollback`);
     expect(rollback.status).toBe(202);
     expect((await waitOperation(rollback.json.operation_id)).statut).toBe('appliquee');
@@ -73,8 +97,12 @@ describe('RG7/RG8 · cycle de vie des opérations', () => {
       const done = await waitOperation(reply.json.operation_id);
       expect(done.statut).toBe('refusee');
       expect(JSON.stringify(done.erreur)).toContain('TARGET_BUSY');
-      expect(await redis.get(key), 'le verrou d’un autre détenteur n’est jamais supprimé').toBe('detenteur-externe');
-    } finally { await redis.del(key); }
+      expect(await redis.get(key), 'le verrou d’un autre détenteur n’est jamais supprimé').toBe(
+        'detenteur-externe',
+      );
+    } finally {
+      await redis.del(key);
+    }
   });
 
   it('RG8 une seconde demande sur une machine déjà en opération reçoit 409 TARGET_BUSY', async () => {
@@ -96,11 +124,15 @@ describe('RG7/RG8 · cycle de vie des opérations', () => {
     expect([202, 409]).toContain(stop.status);
     if (stop.status === 202) {
       const again = await a.post(`/topology/machines/${machines.vm5!.id}/stop`);
-      expect(again.status).toBe(409); expect(again.json.code).toBe('TARGET_BUSY');
+      expect(again.status).toBe(409);
+      expect(again.json.code).toBe('TARGET_BUSY');
       await waitOperation(stop.json.operation_id, 40_000);
     }
     await clearFaults();
     const start = await a.post(`/topology/machines/${machines.vm5!.id}/start`);
-    if (start.status === 202) expect(['appliquee', 'refusee']).toContain((await waitOperation(start.json.operation_id)).statut);
+    if (start.status === 202)
+      expect(['appliquee', 'refusee']).toContain(
+        (await waitOperation(start.json.operation_id)).statut,
+      );
   });
 });

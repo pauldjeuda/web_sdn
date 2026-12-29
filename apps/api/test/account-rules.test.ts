@@ -15,7 +15,11 @@ describe('CU9 dernier administrateur', () => {
   it('CU9 ne bloque ni les changements neutres ni les comptes qui ne sont pas administrateurs actifs', () => {
     expect(removesLastAdmin(admin, { role: 'administrateur' }, 1)).toBe(false);
     expect(removesLastAdmin(admin, { etat: 'actif' }, 1)).toBe(false);
-    expect(removesLastAdmin({ role: 'operateur', etat: 'actif' }, { etat: 'supprime' }, 1)).toBe(false);
-    expect(removesLastAdmin({ role: 'administrateur', etat: 'desactive' }, { etat: 'supprime' }, 1)).toBe(false);
+    expect(removesLastAdmin({ role: 'operateur', etat: 'actif' }, { etat: 'supprime' }, 1)).toBe(
+      false,
+    );
+    expect(
+      removesLastAdmin({ role: 'administrateur', etat: 'desactive' }, { etat: 'supprime' }, 1),
+    ).toBe(false);
   });
 });
