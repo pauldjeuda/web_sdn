@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: docker/mysql/Dockerfile
-    command: ["--log-bin-trust-function-creators=1"]
+    command: ['--log-bin-trust-function-creators=1']
     environment:
       MYSQL_DATABASE: ${DB_NAME:-sdn}
       MYSQL_ROOT_PASSWORD: ${DB_MIGRATOR_PASSWORD:?Set DB_MIGRATOR_PASSWORD in .env}
@@ -14,7 +14,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ['CMD-SHELL', 'mysqladmin ping -h localhost -p$$MYSQL_ROOT_PASSWORD --silent']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -22,10 +22,10 @@ services:
 
   redis:
     image: redis:7.4.3-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes: ["redis_data:/data"]
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes: ['redis_data:/data']
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 3s
       retries: 15
@@ -36,14 +36,20 @@ services:
       context: .
       dockerfile: Dockerfile.node
     env_file: .env
-    command: ["npm", "run", "start", "--workspace=@sdn/simulator"]
+    command: ['npm', 'run', 'start', '--workspace=@sdn/simulator']
     environment:
       SIMULATOR_PORT: 9000
       SIM_LATENCY_MS: ${SIM_LATENCY_MS:-100}
       SIM_SEED: ${SIM_SEED:-42}
       ADAPTER_TOKEN: ${ADAPTER_TOKEN:?Set ADAPTER_TOKEN in .env}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:9000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -54,10 +60,10 @@ services:
       context: .
       dockerfile: Dockerfile.node
     env_file: .env
-    command: ["npm", "run", "migrate", "--workspace=@sdn/api"]
+    command: ['npm', 'run', 'migrate', '--workspace=@sdn/api']
     environment:
       DB_HOST: mysql
-      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: 'true'
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-sdn}
       DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-sdn_migrator}
@@ -72,10 +78,10 @@ services:
       context: .
       dockerfile: Dockerfile.node
     env_file: .env
-    command: ["npm", "run", "seed:demo"]
+    command: ['npm', 'run', 'seed:demo']
     environment:
       DB_HOST: mysql
-      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: 'true'
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-sdn}
       DB_APP_USER: ${DB_APP_USER:-sdn_app}
@@ -99,7 +105,7 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-https://localhost:8443}
       API_PORT: 3000
       DB_HOST: mysql
-      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: 'true'
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-sdn}
       DB_APP_USER: ${DB_APP_USER:-sdn_app}
@@ -117,13 +123,19 @@ services:
       ADAPTER_TOKEN: ${ADAPTER_TOKEN:?Set ADAPTER_TOKEN in .env}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@sdn.local}
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?Set ADMIN_INITIAL_PASSWORD in .env}
-    volumes: ["./keys:/run/keys:ro"]
+    volumes: ['./keys:/run/keys:ro']
     depends_on:
       redis: { condition: service_healthy }
       simulator: { condition: service_healthy }
       seed: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -134,7 +146,7 @@ services:
       context: .
       dockerfile: Dockerfile.node
     env_file: .env
-    command: ["npm", "run", "worker", "--workspace=@sdn/api"]
+    command: ['npm', 'run', 'worker', '--workspace=@sdn/api']
     environment:
       REDIS_URL: redis://redis:6379
     depends_on:
@@ -145,8 +157,8 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-    ports: ["8080:8080", "8443:8443"]
-    volumes: ["./certs:/etc/nginx/certs:ro"]
+    ports: ['8080:8080', '8443:8443']
+    volumes: ['./certs:/etc/nginx/certs:ro']
     environment:
       PUBLIC_HTTPS_PORT: 8443
     depends_on:

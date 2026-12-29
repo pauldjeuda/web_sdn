@@ -1,10 +1,11 @@
 from collections.abc import AsyncIterator, Callable
+import asyncio
 from contextlib import asynccontextmanager
 import os
 import secrets
 import shutil
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -195,6 +196,60 @@ def create_app(backend: Backend | None = None) -> FastAPI:
         name_or_400(name)
         guarded(lambda: state.detach(name))
         return Response(status_code=204)
+
+    @app.websocket("/vms/{name}/console")
+    async def vm_console(websocket: WebSocket, name: str) -> None:
+        token = load_settings().token
+        authorization = websocket.headers.get("authorization", "")
+        if not token or not secrets.compare_digest(authorization, f"Bearer {token}"):
+            await websocket.close(code=1008)
+            return
+        try:
+            validate_name(name)
+            port = state.console_port(name)
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        except (NotFound, RuntimeError, ValueError, OSError):
+            await websocket.close(code=1011)
+            return
+
+        subprotocols = websocket.scope.get("subprotocols", [])
+        await websocket.accept(subprotocol="binary" if "binary" in subprotocols else None)
+
+        async def vnc_to_websocket() -> None:
+            while data := await reader.read(64 * 1024):
+                await websocket.send_bytes(data)
+
+        async def websocket_to_vnc() -> None:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                data = message.get("bytes")
+                if data is None:
+                    await websocket.close(code=1003)
+                    return
+                writer.write(data)
+                await writer.drain()
+
+        close_code = 1000
+        tasks = {
+            asyncio.create_task(vnc_to_websocket()),
+            asyncio.create_task(websocket_to_vnc()),
+        }
+        try:
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            results = await asyncio.gather(*done, *pending, return_exceptions=True)
+            close_code = 1011 if any(isinstance(result, Exception) for result in results) else 1000
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            if websocket.application_state.name == "CONNECTED":
+                await websocket.close(code=close_code)
 
     return app
 

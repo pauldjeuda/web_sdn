@@ -1,5 +1,11 @@
 from collections.abc import Callable
+import ipaddress
+import os
 from pathlib import Path
+import re
+import secrets
+import stat
+import tempfile
 from tempfile import NamedTemporaryFile
 from xml.etree import ElementTree as ET
 
@@ -28,6 +34,7 @@ def build_domain_xml(
     mac: str,
     port: str,
     uuid: str | None = None,
+    cloud_init_path: str | None = None,
 ) -> str:
     validate_name(name)
     domain = ET.Element("domain", {"type": "kvm"})
@@ -38,12 +45,28 @@ def build_domain_xml(
     ET.SubElement(domain, "vcpu").text = str(vcpu)
     os_element = ET.SubElement(domain, "os")
     ET.SubElement(os_element, "type", {"arch": "x86_64", "machine": "q35"}).text = "hvm"
+    features = ET.SubElement(domain, "features")
+    ET.SubElement(features, "acpi")
     devices = ET.SubElement(domain, "devices")
     disk = ET.SubElement(devices, "disk", {"type": "file", "device": "disk"})
     ET.SubElement(disk, "driver", {"name": "qemu", "type": "qcow2"})
     ET.SubElement(disk, "source", {"file": disk_path})
     ET.SubElement(disk, "target", {"dev": "vda", "bus": "virtio"})
+    if cloud_init_path:
+        seed = ET.SubElement(devices, "disk", {"type": "file", "device": "disk"})
+        ET.SubElement(seed, "driver", {"name": "qemu", "type": "raw"})
+        ET.SubElement(seed, "source", {"file": cloud_init_path})
+        ET.SubElement(seed, "target", {"dev": "vdb", "bus": "virtio"})
+        ET.SubElement(seed, "readonly")
     devices.append(interface_xml(bridge, mac, port))
+    graphics = ET.SubElement(
+        devices,
+        "graphics",
+        {"type": "vnc", "port": "-1", "autoport": "yes", "listen": "127.0.0.1"},
+    )
+    ET.SubElement(graphics, "listen", {"type": "address", "address": "127.0.0.1"})
+    video = ET.SubElement(devices, "video")
+    ET.SubElement(video, "model", {"type": "vga", "heads": "1", "primary": "yes"})
     ET.SubElement(devices, "serial", {"type": "pty"})
     ET.SubElement(devices, "console", {"type": "pty"})
     return ET.tostring(domain, encoding="unicode")
@@ -57,6 +80,108 @@ class LibvirtDriver:
     def disk_path(self, name: str) -> str:
         validate_name(name)
         return str(Path(self.disks_dir) / f"{name}.qcow2")
+
+    def cloud_init_path(self, name: str) -> str:
+        validate_name(name)
+        return str(Path(self.disks_dir) / f"{name}-cidata.iso")
+
+    def vm_password(self) -> str:
+        path = Path(self.disks_dir) / ".vm-password"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        no_follow = getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(
+                path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | no_follow,
+                0o600,
+            )
+        except FileExistsError:
+            try:
+                descriptor = os.open(path, os.O_RDONLY | no_follow)
+                with os.fdopen(descriptor, "r", encoding="ascii") as handle:
+                    if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                        raise RuntimeError("VM_PASSWORD_INVALID")
+                    os.fchmod(handle.fileno(), 0o600)
+                    password = handle.read(256).strip()
+            except (OSError, UnicodeError) as error:
+                raise RuntimeError("VM_PASSWORD_INVALID") from error
+            if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", password):
+                raise RuntimeError("VM_PASSWORD_INVALID")
+            return password
+        except OSError as error:
+            raise RuntimeError("VM_PASSWORD_INVALID") from error
+        password = secrets.token_urlsafe(32)
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            handle.write(password + "\n")
+            os.fchmod(handle.fileno(), 0o600)
+        return password
+
+    def create_cloud_init(self, name: str, instance_id: str, mac: str, ip: str | None) -> str:
+        validate_name(name)
+        password = self.vm_password()
+        user_data = "\n".join(
+            (
+                "#cloud-config",
+                "users:",
+                "  - default",
+                "  - name: sdn",
+                "    gecos: Atelier SDN",
+                "    shell: /bin/bash",
+                "    lock_passwd: false",
+                f'    plain_text_passwd: "{password}"',
+                "chpasswd:",
+                "  expire: false",
+                "",
+            )
+        )
+        meta_data = f"instance-id: {instance_id}\nlocal-hostname: {name}\n"
+        network_config = ""
+        if ip is not None:
+            address = ipaddress.IPv4Address(ip)
+            normalized_mac = mac.lower()
+            network_config = "\n".join(
+                (
+                    "version: 2",
+                    "ethernets:",
+                    "  lan0:",
+                    "    match:",
+                    f'      macaddress: "{normalized_mac}"',
+                    "    set-name: eth0",
+                    "    dhcp4: false",
+                    f'    addresses: ["{address}/24"]',
+                    "",
+                )
+            )
+
+        target = Path(self.cloud_init_path(name))
+        target.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f".{name}-cidata-", dir=self.disks_dir) as folder:
+            source = Path(folder)
+            inputs = {
+                "user-data": user_data,
+                "meta-data": meta_data,
+                "network-config": network_config,
+            }
+            arguments = [
+                "genisoimage",
+                "-quiet",
+                "-output",
+                str(target),
+                "-volid",
+                "cidata",
+                "-joliet",
+                "-rock",
+                "-graft-points",
+            ]
+            for filename, content in inputs.items():
+                path = source / filename
+                path.write_text(content, encoding="utf-8")
+                arguments.append(f"{filename}={path}")
+            self._run(arguments)
+        if not target.is_file():
+            raise RuntimeError("DRIVER_FAILED")
+        os.chmod(target, 0o640)
+        return str(target)
 
     def _run(self, argv: list[str], *, tolerate: tuple[str, ...] = ()) -> str:
         result = self.runner.run(argv)
@@ -102,6 +227,19 @@ class LibvirtDriver:
             ["virsh", "undefine", name, "--nvram"], tolerate=("failed to get domain", "not found")
         )
         Path(self.disk_path(name)).unlink(missing_ok=True)
+        Path(self.cloud_init_path(name)).unlink(missing_ok=True)
+
+    def console_port(self, name: str) -> int:
+        validate_name(name)
+        output = self._run(["virsh", "vncdisplay", name]).strip()
+        match = re.fullmatch(r"(?:127\.0\.0\.1)?:(\d+)", output)
+        if not match:
+            raise RuntimeError("VNC_DISPLAY_INVALID")
+        display = int(match.group(1))
+        port = display if display >= 5900 else 5900 + display
+        if not 5900 <= port <= 65535:
+            raise RuntimeError("VNC_DISPLAY_INVALID")
+        return port
 
     def detach_interface(self, name: str) -> None:
         validate_name(name)

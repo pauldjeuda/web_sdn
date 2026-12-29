@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # sdnctl — installation et exploitation de l'Atelier SDN installé par le paquet sdn-platform.
-# Usage : sdnctl setup [--host NOM] [--admin-email ADRESSE] | start | stop | restart | status | check | contract
+# Usage : sdnctl setup [--host NOM] [--admin-email ADRESSE] | start | stop | restart | status | check | contract | vm-password
 set -euo pipefail
 
 SDN_HOME=${SDN_HOME:-/opt/sdn}
 ETC=${SDN_ETC:-/etc/sdn}
+SDN_STATE=${SDN_STATE:-/var/lib/sdn}
 PLATFORM=$SDN_HOME/platform
 NODE=$SDN_HOME/node/bin/node
 INSTALLED=$ETC/.installe
@@ -227,6 +228,14 @@ check() {
   echo "$reply" | grep -q '"mode":"real"' || say "avertissement : le mode annoncé n'est pas « real »"
 }
 
+vm_password() {
+  need_root
+  local password_file="$SDN_STATE/disks/.vm-password"
+  [[ -f $password_file && -r $password_file ]] || die "aucun mot de passe de VM disponible : créez une VM en mode réel d'abord."
+  [[ $(stat -c '%a' "$password_file") == 600 ]] || die "les permissions de $password_file doivent être 0600."
+  cat -- "$password_file"
+}
+
 # shellcheck disable=SC1090
 contract() {
   need_root
@@ -242,12 +251,14 @@ case "${1:-help}" in
   status) status ;;
   check) check ;;
   contract) contract ;;
+  vm-password) vm_password ;;
   *) cat <<'H'
 sdnctl setup [--host NOM] [--admin-email ADRESSE]   installe la plateforme sur cet hôte (une seule fois)
 sdnctl start | stop | restart                       démarre, arrête ou relance les services SDN
 sdnctl status                                       état de chaque service
 sdnctl check                                        interroge /api/v1/ready
 sdnctl contract                                     vérifie le contrat de l'agent et du contrôleur (avec écritures)
+sudo sdnctl vm-password                             affiche le mot de passe console du compte « sdn »
 Repartir de zéro : arrêter les services, supprimer /etc/sdn/platform.env, la base « sdn » et /etc/sdn/pki-private.
 H
   ;;

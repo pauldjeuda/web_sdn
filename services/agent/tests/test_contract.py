@@ -1,11 +1,14 @@
 """Le même contrat (infra.yaml) est vérifié sur le mode mémoire et sur le mode réel (système simulé)."""
 
 from pathlib import Path
+import stat
+from threading import Event
 
 from fastapi.testclient import TestClient
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
-from sdn_agent.backends import MemoryBackend, RealBackend
+from sdn_agent.backends import MemoryBackend, NotFound, RealBackend
 from sdn_agent.drivers.libvirt_driver import LibvirtDriver
 from sdn_agent.drivers.ovs_driver import OvsDriver
 from sdn_agent.main import create_app
@@ -127,6 +130,121 @@ def test_cycle_de_vie_machine(client: TestClient) -> None:
     assert client.delete("/vms/vm1", headers=AUTH).status_code == 204
     assert client.delete("/vms/vm1", headers=AUTH).status_code == 204
     assert client.get("/inspect", headers=AUTH).json()["vms"] == []
+
+
+def test_no_cloud_configure_ip_et_compte_sans_exposer_le_secret(tmp_path: Path) -> None:
+    system = FakeSystem(tmp_path)
+    backend = RealBackend(
+        OvsDriver(system),
+        LibvirtDriver(system, str(tmp_path)),
+        str(tmp_path),
+        True,
+        True,
+        "tcp:127.0.0.1:6653",
+    )
+    backend.put_bridge("s1", {"controller_target": "tcp:127.0.0.1:6653", "fail_mode": "secure", "protocols": "OpenFlow13"})
+    backend.put_vm("vm1", VM)
+
+    user_data = system.cloud_init_inputs["user-data"]
+    network_config = system.cloud_init_inputs["network-config"]
+    password_file = tmp_path / ".vm-password"
+    password = password_file.read_text(encoding="ascii").strip()
+    assert "name: sdn" in user_data
+    import re
+    import secrets
+
+    match = re.search(r'plain_text_passwd: "([A-Za-z0-9_-]+)"', user_data)
+    assert match is not None
+    assert secrets.compare_digest(match.group(1), password)
+    assert "10.10.0.11/24" in network_config
+    assert VM["mac"] in network_config
+    assert "gateway" not in network_config
+    assert stat.S_IMODE(password_file.stat().st_mode) == 0o600
+    assert (tmp_path / "vm1-cidata.iso").stat().st_mode & 0o077 == 0o040
+    backend.delete_vm("vm1")
+    assert not (tmp_path / "vm1.qcow2").exists()
+    assert not (tmp_path / "vm1-cidata.iso").exists()
+
+
+def test_console_vnc_est_boucle_locale_et_necessite_une_vm_active(tmp_path: Path) -> None:
+    system = FakeSystem(tmp_path)
+    backend = RealBackend(
+        OvsDriver(system),
+        LibvirtDriver(system, str(tmp_path)),
+        str(tmp_path),
+        True,
+        True,
+        "tcp:127.0.0.1:6653",
+    )
+    bridge_backend = {"controller_target": "tcp:127.0.0.1:6653", "fail_mode": "secure", "protocols": "OpenFlow13"}
+    backend.put_bridge("s1", bridge_backend)
+    backend.put_vm("vm1", VM)
+    with pytest.raises(NotFound, match="VM_NOT_RUNNING"):
+        backend.console_port("vm1")
+    backend.vm_action("vm1", "start")
+    assert backend.console_port("vm1") == 5900
+
+
+def test_route_console_refuse_sans_jeton_et_relaie_des_octets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = FakeSystem(tmp_path)
+    backend = RealBackend(
+        OvsDriver(system),
+        LibvirtDriver(system, str(tmp_path)),
+        str(tmp_path),
+        True,
+        True,
+        "tcp:127.0.0.1:6653",
+    )
+    backend.put_bridge("s1", {"controller_target": "tcp:127.0.0.1:6653", "fail_mode": "secure", "protocols": "OpenFlow13"})
+    backend.put_vm("vm1", VM)
+    backend.vm_action("vm1", "start")
+    client = TestClient(create_app(backend))
+
+    with pytest.raises(WebSocketDisconnect) as denied:
+        with client.websocket_connect("/vms/vm1/console"):
+            pass
+    assert denied.value.code == 1008
+
+    written = Event()
+    received: list[bytes] = []
+
+    class FakeReader:
+        async def read(self, _size: int) -> bytes:
+            if not received:
+                received.append(b"vnc-frame")
+                return received[-1]
+            await __import__("asyncio").Future()
+            return b""
+
+    class FakeWriter:
+        def write(self, data: bytes) -> None:
+            received.append(data)
+            written.set()
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+        async def wait_closed(self) -> None:
+            return None
+
+    async def open_connection(host: str, port: int) -> tuple[FakeReader, FakeWriter]:
+        assert host == "127.0.0.1" and port == 5900
+        return FakeReader(), FakeWriter()
+
+    monkeypatch.setattr("sdn_agent.main.asyncio.open_connection", open_connection)
+    with client.websocket_connect(
+        "/vms/vm1/console", headers=AUTH, subprotocols=["binary"]
+    ) as websocket:
+        assert websocket.receive_bytes() == b"vnc-frame"
+        websocket.send_bytes(b"keyboard-input")
+        assert written.wait(1)
+        websocket.close()
+    assert received[-1] == b"keyboard-input"
 
 
 def test_machine_sur_pont_inconnu_et_actions_sur_machine_inconnue(client: TestClient) -> None:

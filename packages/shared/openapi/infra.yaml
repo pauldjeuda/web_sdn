@@ -46,7 +46,21 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [bridge, port_name], properties: { bridge: { type: string }, port_name: { type: string }, mac: { type: string, description: 'Adresse MAC de la machine (conservée au rattachement).' } } }
+            schema:
+              {
+                type: object,
+                required: [bridge, port_name],
+                properties:
+                  {
+                    bridge: { type: string },
+                    port_name: { type: string },
+                    mac:
+                      {
+                        type: string,
+                        description: 'Adresse MAC de la machine (conservée au rattachement).',
+                      },
+                  },
+              }
       responses:
         '200': { description: VM attached to the bridge }
         '404': { description: VM or bridge not found }
@@ -64,7 +78,18 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [bridge_a, port_a, bridge_b, port_b], properties: { bridge_a: { type: string }, port_a: { type: string }, bridge_b: { type: string }, port_b: { type: string } } }
+            schema:
+              {
+                type: object,
+                required: [bridge_a, port_a, bridge_b, port_b],
+                properties:
+                  {
+                    bridge_a: { type: string },
+                    port_a: { type: string },
+                    bridge_b: { type: string },
+                    port_b: { type: string },
+                  },
+              }
       responses:
         '200': { description: Link created }
         '404': { description: Bridge not found }

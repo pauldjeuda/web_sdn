@@ -24,6 +24,7 @@ class Backend(Protocol):
     def delete_vm(self, name: str) -> None: ...
     def attach(self, name: str, bridge: str, port: str, mac: str | None) -> None: ...
     def detach(self, name: str) -> None: ...
+    def console_port(self, name: str) -> int: ...
 
 
 def now() -> str:
@@ -169,6 +170,9 @@ class MemoryBackend:
             self._drop_port(vm)
             vm["bridge"] = vm["port"] = None
 
+    def console_port(self, name: str) -> int:
+        raise NotFound("CONSOLE_UNAVAILABLE")
+
 
 class RealBackend:
     """Pilote Open vSwitch et libvirt par les commandes autorisées uniquement (aucune coque)."""
@@ -240,6 +244,12 @@ class RealBackend:
         base = f"{self.images_dir}/{image if image.endswith('.qcow2') else image + '.qcow2'}"
         disk = self.libvirt.disk_path(name)
         self.libvirt.create_disk(base, disk, int(str(spec["disque_go"])))
+        cloud_init = self.libvirt.create_cloud_init(
+            name,
+            str(spec["id"]),
+            str(spec["mac"]).lower(),
+            str(spec["ip"]) if spec.get("ip") is not None else None,
+        )
         xml = build_domain_xml(
             name,
             int(str(spec["vcpu"])),
@@ -249,6 +259,7 @@ class RealBackend:
             str(spec["mac"]).lower(),
             str(spec["port_name"]),
             uuid=str(spec["id"]),
+            cloud_init_path=cloud_init,
         )
         self.libvirt.define_vm(xml)
 
@@ -259,8 +270,7 @@ class RealBackend:
 
     def delete_vm(self, name: str) -> None:
         validate_name(name)
-        if self.libvirt.exists(name):
-            self.libvirt.delete_vm(name)
+        self.libvirt.delete_vm(name)
 
     def attach(self, name: str, bridge: str, port: str, mac: str | None) -> None:
         if not self.libvirt.exists(name) or not self.ovs.bridge_exists(bridge):
@@ -275,3 +285,8 @@ class RealBackend:
     def detach(self, name: str) -> None:
         if self.libvirt.exists(name):
             self.libvirt.detach_interface(name)
+
+    def console_port(self, name: str) -> int:
+        if not self.libvirt.exists(name) or self.libvirt.state(name) != "running":
+            raise NotFound("VM_NOT_RUNNING")
+        return self.libvirt.console_port(name)

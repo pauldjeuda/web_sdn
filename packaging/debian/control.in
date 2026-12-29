@@ -4,7 +4,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Atelier SDN <noreply@example.invalid>
-Depends: python3.12, python3.12-venv, openssl, curl, openvswitch-switch, libvirt-daemon-system, libvirt-clients, qemu-system-x86, qemu-utils, nginx, redis-server, mysql-server (>= 8.0)
+Depends: python3.12, python3.12-venv, openssl, curl, genisoimage, openvswitch-switch, libvirt-daemon-system, libvirt-clients, qemu-system-x86, qemu-utils, nginx, redis-server, mysql-server (>= 8.0)
 Recommends: iperf3, xdg-utils
 Description: Atelier SDN — plateforme web de pilotage de réseaux définis par logiciel
  Interface web, API, worker, contrôleur OpenFlow (os-ken) et agent

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installe l'agent d'infrastructure : utilisateur dédié sans shell, venv Python 3.12, configuration, unité systemd durcie.
-# Aucun sudo général n'est accordé : l'agent n'appelle que ovs-vsctl, virsh et qemu-img, via les groupes openvswitch et libvirt.
+# Aucun sudo général n'est accordé : l'agent appelle uniquement les commandes de sa liste blanche, via les groupes OVS/libvirt.
 set -euo pipefail
 # shellcheck source=./lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -19,14 +19,14 @@ run "$SDN_PREFIX/agent-venv/bin/pip" install --quiet --disable-pip-version-check
 ensure_token
 run install -d -m 0750 "$SDN_ETC"
 run install -d -m 0755 "$SDN_STATE/images"
-run install -d -m 2770 "$SDN_STATE/disks"
+run install -d -m 2750 "$SDN_STATE/disks"
 if [[ $SKIP_SYSTEM -eq 0 ]]; then
   run chown root:sdn "$SDN_ETC"
-  # Images de base publiques : qemu (autre utilisateur que l'agent) doit pouvoir les lire.
-  run chown root:sdnagent "$SDN_STATE/images"
-  # Les disques sont créés par l'agent mais lus et écrits par qemu : groupe du démon qemu.
+  # Fichiers créés par l'agent ; qemu hérite du groupe et lit les images / écrit les disques.
   qemu_group=$(getent group libvirt-qemu >/dev/null 2>&1 && echo libvirt-qemu || echo kvm)
-  run chown sdnagent:"$qemu_group" "$SDN_STATE/disks"
+  run chown sdnagent:"$qemu_group" "$SDN_STATE/images" "$SDN_STATE/disks"
+  # Le groupe qemu n'écrit pas dans les dossiers; il reçoit les droits utiles sur chaque fichier.
+  run chmod 2750 "$SDN_STATE/images" "$SDN_STATE/disks"
 fi
 
 write_file "$SDN_ETC/agent.env" 0640 root:sdnagent <<ENV

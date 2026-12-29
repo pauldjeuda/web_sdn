@@ -1,9 +1,9 @@
 services:
   mysql:
-    ports: ["3306:3306"]
+    ports: ['3306:3306']
   redis:
-    ports: ["6379:6379"]
+    ports: ['6379:6379']
   simulator:
-    ports: ["9000:9000"]
+    ports: ['9000:9000']
   api:
-    ports: ["3000:3000"]
+    ports: ['3000:3000']

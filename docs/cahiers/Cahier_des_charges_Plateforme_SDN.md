@@ -1,6 +1,5 @@
 # Cahier_des_charges_Plateforme_SDN
 
-
 ## Diapositive 1
 
 CAHIER DES CHARGES
@@ -8,7 +7,7 @@ Conception, développement et déploiement d'une
 Plateforme Web de pilotage de réseaux virtualisés (SDN)
 Rédigé par
 DJEUDA TCHAPNGA PAUL HERVE
-MONGUE YOSSI YVAN RAPHAEL 
+MONGUE YOSSI YVAN RAPHAEL
 Octobre 2026
 Sous la supervision de  
 M. NGUIMBUS Emmanuel
@@ -93,14 +92,15 @@ Pour qui : des administrateurs, mais aussi des étudiants ou des débutants peu 
 
 COMMENT ÇA MARCHE
 Administrateur
+
 1. Utilise une page Web, sans ligne de commande.
-Plateforme Web
+   Plateforme Web
 2. Reçoit la demande, la vérifie et l'enregistre.
-Contrôleur SDN
+   Contrôleur SDN
 3. Traduit la demande en ordres OpenFlow.
-Réseau virtualisé
+   Réseau virtualisé
 4. Machines KVM reliées par des switchs Open vSwitch.
-L'administrateur ne parle qu'à la plateforme : le reste se fait automatiquement.
+   L'administrateur ne parle qu'à la plateforme : le reste se fait automatiquement.
 
 ## Diapositive 11
 
@@ -173,74 +173,74 @@ Il s'agit d'une plateforme fonctionnelle de démonstration, pas d'un service com
 ## Diapositive 17
 
 5. EXIGENCES NON-FONCTIONNELLES — SÉCURITÉ
-Connexion sécurisée : identifiant et mot de passe, session protégée.
-Droits par rôle : administrateur, opérateur ou lecteur.
-Échanges chiffrés : les composants communiquent de façon protégée (HTTPS/TLS).
-Journal d'audit : qui a fait quoi, et quand.
-Saisies vérifiées : on refuse les règles dangereuses ou mal écrites.
+   Connexion sécurisée : identifiant et mot de passe, session protégée.
+   Droits par rôle : administrateur, opérateur ou lecteur.
+   Échanges chiffrés : les composants communiquent de façon protégée (HTTPS/TLS).
+   Journal d'audit : qui a fait quoi, et quand.
+   Saisies vérifiées : on refuse les règles dangereuses ou mal écrites.
 
 ## Diapositive 18
 
 5. EXIGENCES NON-FONCTIONNELLES — QUALITÉ
-Rapidité
-Une modification s'applique en moins de 5 secondes ; l'affichage se met à jour en continu.
-Fiabilité
-Si la plateforme s'arrête, le réseau déjà réglé continue de fonctionner. Retour en arrière possible.
-Simplicité
-Utilisable sans connaître les commandes, avec une interface claire en français.
+   Rapidité
+   Une modification s'applique en moins de 5 secondes ; l'affichage se met à jour en continu.
+   Fiabilité
+   Si la plateforme s'arrête, le réseau déjà réglé continue de fonctionner. Retour en arrière possible.
+   Simplicité
+   Utilisable sans connaître les commandes, avec une interface claire en français.
 
 ## Diapositive 19
 
 6. ARCHITECTURE — TECHNOLOGIES UTILISÉES
-| Technologie | À quoi elle sert |
-| KVM | Crée les machines virtuelles |
-| Linux Networking | Fournit les outils réseau de base |
-| Open vSwitch | Switch virtuel qui relie les machines |
-| OpenFlow | Langage pour donner des ordres aux switchs |
-| Contrôleur SDN (ex. Ryu) | Cerveau central qui pilote les switchs |
-| Web / API (Node.js, React) | Site de pilotage et échanges avec le contrôleur |
-| Base de données | Mémorise le réseau voulu, les règles et les actions |
+   | Technologie | À quoi elle sert |
+   | KVM | Crée les machines virtuelles |
+   | Linux Networking | Fournit les outils réseau de base |
+   | Open vSwitch | Switch virtuel qui relie les machines |
+   | OpenFlow | Langage pour donner des ordres aux switchs |
+   | Contrôleur SDN (ex. Ryu) | Cerveau central qui pilote les switchs |
+   | Web / API (Node.js, React) | Site de pilotage et échanges avec le contrôleur |
+   | Base de données | Mémorise le réseau voulu, les règles et les actions |
 
 ## Diapositive 20
 
 6. ARCHITECTURE — LES 4 COUCHES
-1  Interface Web
-ce que voit l'administrateur
-2  API et logique de la plateforme
-vérifie, enregistre, décide
-3  Contrôleur SDN (OpenFlow)
-envoie les ordres aux switchs
-4  Réseau virtualisé (KVM + Open vSwitch)
-les machines et leurs liaisons
+   1 Interface Web
+   ce que voit l'administrateur
+   2 API et logique de la plateforme
+   vérifie, enregistre, décide
+   3 Contrôleur SDN (OpenFlow)
+   envoie les ordres aux switchs
+   4 Réseau virtualisé (KVM + Open vSwitch)
+   les machines et leurs liaisons
 
 ## Diapositive 21
 
 7. LIVRABLES
-Cahier des charges : ce document, qui explique ce que l'on construit et pourquoi.
-Cahier d'analyse : les besoins détaillés et les cas d'utilisation.
-Cahier de conception : le plan technique (architecture, base de données, API).
-Plateforme fonctionnelle : l'application Web avec son interface graphique.
-Guide d'installation et d'utilisation : comment la mettre en route et s'en servir.
+   Cahier des charges : ce document, qui explique ce que l'on construit et pourquoi.
+   Cahier d'analyse : les besoins détaillés et les cas d'utilisation.
+   Cahier de conception : le plan technique (architecture, base de données, API).
+   Plateforme fonctionnelle : l'application Web avec son interface graphique.
+   Guide d'installation et d'utilisation : comment la mettre en route et s'en servir.
 
 ## Diapositive 22
 
 8. ÉCHÉANCIER
-Planning indicatif sur 7 semaines 
-S1
-S2
-S3
-S4
-S5
-S6
-S7
-Analyse des besoins
-Cahier d'analyse
-Cahier de conception
-Mise en œuvre (développement)
-Tests, correction et clôture
-Phase 1 (S1–S3) : conception, architecture et planification
-Phase 2 (S4–S6) : développement et intégration
-Phase 3 (S7) : validation, optimisation et clôture
+   Planning indicatif sur 7 semaines
+   S1
+   S2
+   S3
+   S4
+   S5
+   S6
+   S7
+   Analyse des besoins
+   Cahier d'analyse
+   Cahier de conception
+   Mise en œuvre (développement)
+   Tests, correction et clôture
+   Phase 1 (S1–S3) : conception, architecture et planification
+   Phase 2 (S4–S6) : développement et intégration
+   Phase 3 (S7) : validation, optimisation et clôture
 
 ## Diapositive 23
 
@@ -271,16 +271,16 @@ Montants estimatifs, à ajuster selon les prix réels.
 
 RESSOURCES NÉCESSAIRES — HUMAINES
 | Employés | Salaire (mois) | Durée | Coût (FCFA) |
-| Développeur front  | 75 000 | 2 mois | 150 000 |
-| Administrateur système  | 150 000 | 2 mois | 300 000 |
+| Développeur front | 75 000 | 2 mois | 150 000 |
+| Administrateur système | 150 000 | 2 mois | 300 000 |
 | Testeur | 75 000 | 2 mois | 150 000 |
 
 ## Diapositive 27
 
 RÉCAPITULATIF DU BUDGET
 | Ressources | Coût (FCFA) |
-| Développeur front  | 150 000 |
-| Administrateur système  | 300 000 |
+| Développeur front | 150 000 |
+| Administrateur système | 300 000 |
 | Testeur | 150 000 |
 | Ressources matérielles | 625 000 |
 | Forfait internet | 50 000 |

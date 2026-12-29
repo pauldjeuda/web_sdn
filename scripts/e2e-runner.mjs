@@ -4,10 +4,15 @@ import { spawnSync } from 'node:child_process';
 
 function readEnvFile() {
   try {
-    return Object.fromEntries(readFileSync(resolve('.env'), 'utf8').split(/\r?\n/).filter((line) => line && !line.startsWith('#') && line.includes('=')).map((line) => {
-      const separator = line.indexOf('=');
-      return [line.slice(0, separator), line.slice(separator + 1)];
-    }));
+    return Object.fromEntries(
+      readFileSync(resolve('.env'), 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => line && !line.startsWith('#') && line.includes('='))
+        .map((line) => {
+          const separator = line.indexOf('=');
+          return [line.slice(0, separator), line.slice(separator + 1)];
+        }),
+    );
   } catch {
     throw new Error('`.env` introuvable. Lancez `make up` avant `npm run e2e`.');
   }

@@ -3,10 +3,30 @@ import argon2 from 'argon2';
 import { initializeDatabase, sequelize, User } from '../apps/api/src/db.js';
 import { config } from '../apps/api/src/config.js';
 
-async function addUser(nom: string, email: string, role: User['role'], password: string): Promise<void> {
+async function addUser(
+  nom: string,
+  email: string,
+  role: User['role'],
+  password: string,
+): Promise<void> {
   if (await User.findOne({ where: { email } })) return;
-  const hash = await argon2.hash(password, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
-  await User.create({ id: randomUUID(), nom, email, role, etat: 'actif', motDePasseHash: hash, tentativesEchec: 0, tokenVersion: 1, doitChangerMotDePasse: true });
+  const hash = await argon2.hash(password, {
+    type: argon2.argon2id,
+    memoryCost: 19_456,
+    timeCost: 2,
+    parallelism: 1,
+  });
+  await User.create({
+    id: randomUUID(),
+    nom,
+    email,
+    role,
+    etat: 'actif',
+    motDePasseHash: hash,
+    tentativesEchec: 0,
+    tokenVersion: 1,
+    doitChangerMotDePasse: true,
+  });
   process.stdout.write(`Compte ${role} créé · ${email} · mot de passe temporaire : ${password}\n`);
 }
 async function seedTopology(): Promise<void> {
@@ -25,14 +45,30 @@ async function seedTopology(): Promise<void> {
     await sequelize.query(
       `INSERT IGNORE INTO machines (id,hote_id,switch_id,nom,etat,vcpu,memoire_mo,disque_go,image,adresse_mac,adresse_ip,port_ovs,statut_sync)
        VALUES (:id,:host,:switch,:name,'demarree',2,2048,20,'debian-12',:mac,:ip,:port,'applique')`,
-      { replacements: { id, host: hostId, switch: `20000000-0000-4000-8000-${String(switchIndex).padStart(12, '0')}`, name: `vm${index}`, mac: `02:00:00:00:10:${index.toString(16).padStart(2, '0')}`, ip: `10.10.0.${10 + index}`, port: `v${index}` } },
+      {
+        replacements: {
+          id,
+          host: hostId,
+          switch: `20000000-0000-4000-8000-${String(switchIndex).padStart(12, '0')}`,
+          name: `vm${index}`,
+          mac: `02:00:00:00:10:${index.toString(16).padStart(2, '0')}`,
+          ip: `10.10.0.${10 + index}`,
+          port: `v${index}`,
+        },
+      },
     );
   }
   for (let index = 1; index <= 2; index += 1) {
     await sequelize.query(
       `INSERT IGNORE INTO liens (id,type,extremite_a_type,extremite_a_id,extremite_b_type,extremite_b_id,etat,debit_max_mbps,statut_sync)
        VALUES (:id,'switch_switch','switch',:a,'switch',:b,'actif',1000,'applique')`,
-      { replacements: { id: `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`, a: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`, b: `20000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}` } },
+      {
+        replacements: {
+          id: `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+          a: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+          b: `20000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+        },
+      },
     );
   }
   // Le catalogue des modèles est inséré par la migration 005.
@@ -40,9 +76,19 @@ async function seedTopology(): Promise<void> {
 
 try {
   await initializeDatabase();
-  await addUser('Administrateur', config.ADMIN_EMAIL.toLowerCase(), 'administrateur', config.ADMIN_INITIAL_PASSWORD);
-  for (const [name, email, role] of [['Opérateur', 'operateur@sdn.local', 'operateur'], ['Observateur', 'observateur@sdn.local', 'observateur']] as const) {
+  await addUser(
+    'Administrateur',
+    config.ADMIN_EMAIL.toLowerCase(),
+    'administrateur',
+    config.ADMIN_INITIAL_PASSWORD,
+  );
+  for (const [name, email, role] of [
+    ['Opérateur', 'operateur@sdn.local', 'operateur'],
+    ['Observateur', 'observateur@sdn.local', 'observateur'],
+  ] as const) {
     await addUser(name, email, role, randomBytes(18).toString('base64url'));
   }
   await seedTopology();
-} finally { await sequelize.close(); }
+} finally {
+  await sequelize.close();
+}

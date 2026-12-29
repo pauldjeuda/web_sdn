@@ -16,7 +16,7 @@ if [[ -c /dev/kvm ]]; then ok "/dev/kvm présent"; else fail "/dev/kvm absent (m
 echo "Logiciels"
 if command -v python3.12 >/dev/null 2>&1; then ok "python3.12 : $(python3.12 --version 2>&1)"; else fail "python3.12 absent (requis par l'agent et le contrôleur)"; fi
 if command -v openssl >/dev/null 2>&1; then ok "openssl"; else fail "openssl absent"; fi
-for tool in ovs-vsctl virsh qemu-img; do
+for tool in ovs-vsctl virsh qemu-img genisoimage; do
   if command -v "$tool" >/dev/null 2>&1; then ok "$tool : $("$tool" --version 2>&1 | head -n 1)"; else warn "$tool (sera installé par install-all.sh)"; fi
 done
 

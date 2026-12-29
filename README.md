@@ -22,14 +22,14 @@ Plateforme web pour **construire et piloter un réseau virtuel à la souris**, �
 
 ### 1. Vérifier la machine
 
-| Il faut | Détail |
-|---|---|
-| Système | **Ubuntu 24.04, 64 bits (amd64)**. Les autres distributions ne sont pas prises en charge. |
-| Mémoire | 8 Go |
-| Disque | 20 Go libres |
-| Processeur | Virtualisation activée dans le BIOS (VT-x chez Intel, AMD-V chez AMD) |
-| Réseau | Connexion Internet pendant l'installation |
-| Ports libres | 8080 et 8443 |
+| Il faut      | Détail                                                                                    |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| Système      | **Ubuntu 24.04, 64 bits (amd64)**. Les autres distributions ne sont pas prises en charge. |
+| Mémoire      | 8 Go                                                                                      |
+| Disque       | 20 Go libres                                                                              |
+| Processeur   | Virtualisation activée dans le BIOS (VT-x chez Intel, AMD-V chez AMD)                     |
+| Réseau       | Connexion Internet pendant l'installation                                                 |
+| Ports libres | 8080 et 8443                                                                              |
 
 Préférez une machine dédiée ou une machine de test : le paquet installe aussi MySQL, Redis, nginx, libvirt et Open vSwitch.
 
@@ -42,7 +42,7 @@ Préférez une machine dédiée ou une machine de test : le paquet installe auss
 
 ### 3. Installer
 
-**À la souris.** Double-cliquez sur le fichier `.deb`, choisissez *Installer* et saisissez votre mot de passe.
+**À la souris.** Double-cliquez sur le fichier `.deb`, choisissez _Installer_ et saisissez votre mot de passe.
 
 **Ou au terminal**, si le double-clic n'ouvre pas l'installeur ou si la machine n'a pas d'écran. Dans le dossier du fichier :
 
@@ -59,7 +59,7 @@ Le `./` est indispensable. Les dépendances sont téléchargées automatiquement
 ### 4. Ouvrir la plateforme
 
 1. Ouvrez **Atelier SDN** dans le menu des applications, ou <https://localhost:8443>.
-2. Le navigateur affiche un avertissement, car le certificat est créé sur votre machine : choisissez *Avancé*, puis *Continuer* (*Accepter le risque* dans Firefox).
+2. Le navigateur affiche un avertissement, car le certificat est créé sur votre machine : choisissez _Avancé_, puis _Continuer_ (_Accepter le risque_ dans Firefox).
 3. Un écran montre l'avancement de la configuration (certificats, base de données, services). Il n'y a rien à faire ; en cas d'échec, une nouvelle tentative démarre seule.
 4. **Créez votre compte administrateur** quand l'écran le propose (mot de passe de 12 caractères au moins). Par sécurité, cette étape n'est possible que depuis la machine elle-même.
 
@@ -86,9 +86,9 @@ Une fois l'administrateur créé, les autres postes du réseau accèdent à `htt
 ![Ajout d'une machine : icône déposée et panneau de configuration](docs/images/ajout-machine.png)
 
 1. Ouvrez **Topologie**.
-2. **Glissez un switch** depuis la barre du bas vers la carte, nommez-le, puis cliquez sur *Ajouter au réseau*.
+2. **Glissez un switch** depuis la barre du bas vers la carte, nommez-le, puis cliquez sur _Ajouter au réseau_.
 3. **Glissez une machine** (poste léger, ordinateur ou serveur). Dans le panneau de droite, choisissez le switch de rattachement, les processeurs, la mémoire et le disque.
-4. **Reliez** deux éléments, au choix : outil *Câble* puis un clic sur chacun, prise jaune tirée de l'un à l'autre, ou liste *Relier à* du panneau d'un switch.
+4. **Reliez** deux éléments, au choix : outil _Câble_ puis un clic sur chacun, prise jaune tirée de l'un à l'autre, ou liste _Relier à_ du panneau d'un switch.
 5. **Cliquez sur un équipement** pour voir son état, le démarrer, l'arrêter, le débrancher ou le supprimer.
 
 Rebrancher une machine allumée demande une confirmation : elle est arrêtée, rebranchée, puis redémarrée.
@@ -96,36 +96,36 @@ Rebrancher une machine allumée demande une confirmation : elle est arrêtée, r
 ### Contrôler le trafic
 
 - **Règles** : choisissez la machine source, la machine destination, puis le trafic à bloquer ou à autoriser. Vérifiez l'aperçu et appliquez.
-- **Modèles** : choisissez *isolation*, *pare-feu* ou *limitation de débit*, puis les machines concernées.
+- **Modèles** : choisissez _isolation_, _pare-feu_ ou _limitation de débit_, puis les machines concernées.
 
 ### Surveiller et corriger
 
 ![Page d'accueil](docs/images/accueil.png)
 
 - **Accueil** résume l'état du réseau : équipements, débit, alertes, dernières opérations.
-- **Supervision** montre le trafic. Si le réseau réel ne correspond plus à ce que vous avez demandé, un **écart** apparaît : *Corriger tous les écarts* le rétablit.
+- **Supervision** montre le trafic. Si le réseau réel ne correspond plus à ce que vous avez demandé, un **écart** apparaît : _Corriger tous les écarts_ le rétablit.
 - **Opérations** permet d'annuler une action, avec un aperçu de ce qui sera défait.
 
 ### Gérer les comptes
 
 Dans **Utilisateurs**, un administrateur crée les comptes. Le mot de passe provisoire n'est affiché qu'une fois.
 
-| Rôle | Peut |
-|---|---|
-| Observateur | Consulter |
-| Opérateur | Consulter et modifier le réseau |
+| Rôle           | Peut                                                 |
+| -------------- | ---------------------------------------------------- |
+| Observateur    | Consulter                                            |
+| Opérateur      | Consulter et modifier le réseau                      |
 | Administrateur | Tout, dont les comptes, le journal et les ressources |
 
 ## En cas de problème
 
-| Symptôme | Solution |
-|---|---|
-| La page ne s'ouvre pas | Attendez quelques minutes après l'installation, puis `sudo sdnctl status` |
-| L'installation reste bloquée | Vérifiez Internet, puis lisez `journalctl -u sdn-firstboot` |
-| « Continuez sur l'hôte » | Créez l'administrateur depuis la machine elle-même, ou par le tunnel SSH |
-| KVM signalé absent | Activez VT-x ou AMD-V dans le BIOS |
-| Une ressource a échoué | Page **Ressources**, bouton de nouvel essai ; le journal indique la cause |
-| Un service est arrêté | `sudo sdnctl restart` |
+| Symptôme                     | Solution                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| La page ne s'ouvre pas       | Attendez quelques minutes après l'installation, puis `sudo sdnctl status` |
+| L'installation reste bloquée | Vérifiez Internet, puis lisez `journalctl -u sdn-firstboot`               |
+| « Continuez sur l'hôte »     | Créez l'administrateur depuis la machine elle-même, ou par le tunnel SSH  |
+| KVM signalé absent           | Activez VT-x ou AMD-V dans le BIOS                                        |
+| Une ressource a échoué       | Page **Ressources**, bouton de nouvel essai ; le journal indique la cause |
+| Un service est arrêté        | `sudo sdnctl restart`                                                     |
 
 `sudo sdnctl check` vérifie que la plateforme répond et indique son mode. Détails : [`docs/INSTALLATION.md`](docs/INSTALLATION.md).
 
@@ -140,8 +140,8 @@ Vos données (`/etc/sdn`, `/var/lib/sdn` et la base MySQL `sdn`) sont conservée
 ## Limites connues
 
 - **Machines virtuelles réelles (KVM)** : création, démarrage et réseau jamais testés sur une vraie machine. La procédure de vérification est dans [`docs/RECETTE-REELLE.md`](docs/RECETTE-REELLE.md).
-- **Se connecter à une machine créée** n'est pas encore possible en mode réel : la console n'est pas disponible, et l'image Debian est livrée sans mot de passe.
-- **Adresse IP** : en mode réel, l'adresse affichée est réservée par la plateforme, mais elle n'est pas encore configurée dans la machine.
+- **Machines KVM** : l'agent configure l'adresse IPv4 par cloud-init et fournit une console VNC via le pont WebSocket mTLS. Ces fonctions ne sont pas encore validées sur un hôte KVM réel.
+- **Connexion console** : le compte `sdn` est créé dans chaque VM avec un mot de passe commun aux VM de l'hôte. Affichez-le sur l'hôte avec `sudo sdnctl vm-password`.
 - Pas de routeur, ni de choix du port d'un switch. Poste léger, ordinateur et serveur sont la même machine Debian 12 avec des ressources différentes.
 - Un seul hôte : pas de réseau réparti sur plusieurs serveurs.
 
@@ -165,13 +165,13 @@ flowchart LR
 
 Chaque action est enregistrée comme état **voulu**, exécutée par le worker, puis comparée à l'état **observé**. En mode simulé, un simulateur remplace le contrôleur et l'agent.
 
-| Dossier | Contenu |
-|---|---|
-| `apps/web`, `apps/api` | Interface, API et worker |
-| `packages/` | Types partagés et logique réseau |
-| `services/` | Simulateur, contrôleur OpenFlow, agent d'infrastructure |
-| `packaging/` | Paquet Debian et outil `sdnctl` |
-| `docs/` | [Architecture](docs/architecture.md), [sécurité](docs/security.md), [API](docs/api.md), [avancement](docs/PROGRESS.md) |
+| Dossier                | Contenu                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`, `apps/api` | Interface, API et worker                                                                                               |
+| `packages/`            | Types partagés et logique réseau                                                                                       |
+| `services/`            | Simulateur, contrôleur OpenFlow, agent d'infrastructure                                                                |
+| `packaging/`           | Paquet Debian et outil `sdnctl`                                                                                        |
+| `docs/`                | [Architecture](docs/architecture.md), [sécurité](docs/security.md), [API](docs/api.md), [avancement](docs/PROGRESS.md) |
 
 ## Développer
 
@@ -189,12 +189,12 @@ Les clés, le certificat local et un `.env` aux secrets aléatoires sont créés
 scripts/native-stack.sh start
 ```
 
-| Commande | Rôle |
-|---|---|
-| `npm run check` | Style, types et tests unitaires |
-| `npm run test:int` | Tests d'intégration (plateforme démarrée) |
-| `npm run e2e` | Parcours dans le navigateur (plateforme démarrée) |
-| `npm run package:deb` | Construire le paquet `.deb` |
-| `make lab-test` | Tester face à un vrai Open vSwitch, sans KVM |
+| Commande              | Rôle                                              |
+| --------------------- | ------------------------------------------------- |
+| `npm run check`       | Style, types et tests unitaires                   |
+| `npm run test:int`    | Tests d'intégration (plateforme démarrée)         |
+| `npm run e2e`         | Parcours dans le navigateur (plateforme démarrée) |
+| `npm run package:deb` | Construire le paquet `.deb`                       |
+| `make lab-test`       | Tester face à un vrai Open vSwitch, sans KVM      |
 
 Le mode réel sans paquet est décrit dans [`docs/RECETTE-REELLE.md`](docs/RECETTE-REELLE.md).
